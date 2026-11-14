@@ -1,4 +1,4 @@
-import { useMemo, useState, type CSSProperties, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties, type FormEvent } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import './kit.css';
@@ -11,6 +11,7 @@ import {
   listMyServices,
   listServiceTypes,
   listServices,
+  seedDefaultServiceTypes,
   type CreateServicePayload,
 } from '@/lib/services.api';
 import { listUsers } from '@/lib/users.api';
@@ -479,6 +480,19 @@ function NuevoServicio(props: {
     onError: (e) => setError(getApiError(e)),
   });
 
+  const sembrar = useMutation({
+    mutationFn: () => seedDefaultServiceTypes(),
+    onSuccess: () => {
+      toast.success('Tipos de servicio cargados');
+      void qc.invalidateQueries({ queryKey: ['service-types'] });
+    },
+    onError: (e) => toast.error(getApiError(e)),
+  });
+
+  useEffect(() => {
+    if (!tipoId && tipos[0]) setTipoId(tipos[0].id);
+  }, [tipos, tipoId]);
+
   const enviar = (e: FormEvent) => {
     e.preventDefault();
     if (!tipoId) {
@@ -515,6 +529,13 @@ function NuevoServicio(props: {
             {tipos.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
           </select>
         </label>
+
+        {tipos.length === 0 && (
+          <button type="button" className="k-btn k-btn--ghost k-btn--auto"
+            disabled={sembrar.isPending} onClick={() => sembrar.mutate()}>
+            {sembrar.isPending ? 'Cargando…' : 'Cargar tipos por defecto'}
+          </button>
+        )}
 
         <label className="k-field">
           <span className="k-field__label">Fecha</span>
