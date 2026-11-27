@@ -28,8 +28,10 @@ export interface ListServicesParams {
 // SERVICE TYPES
 // ===========================================
 
-export async function listServiceTypes(): Promise<ServiceType[]> {
-  const { data } = await api.get<{ serviceTypes: ServiceType[] }>('/service-types');
+export async function listServiceTypes(includeInactive = false): Promise<ServiceType[]> {
+  const { data } = await api.get<{ serviceTypes: ServiceType[] }>('/service-types', {
+    params: includeInactive ? { includeInactive: 'true' } : undefined,
+  });
   return data.serviceTypes;
 }
 
@@ -48,6 +50,14 @@ export async function createServiceType(input: {
   description?: string | null;
 }): Promise<ServiceType> {
   const { data } = await api.post<{ serviceType: ServiceType }>('/service-types', input);
+  return data.serviceType;
+}
+
+export async function updateServiceType(
+  id: string,
+  input: { name?: string; color?: string; icon?: string | null; description?: string | null; active?: boolean }
+): Promise<ServiceType> {
+  const { data } = await api.patch<{ serviceType: ServiceType }>(`/service-types/${id}`, input);
   return data.serviceType;
 }
 

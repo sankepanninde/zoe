@@ -7,11 +7,13 @@ import { getApiError } from '@/lib/api';
 import {
   createAssignment,
   createService,
+  createServiceType,
   deleteAssignment,
   listMyServices,
   listServiceTypes,
   listServices,
   seedDefaultServiceTypes,
+  updateServiceType,
   type CreateServicePayload,
 } from '@/lib/services.api';
 import { listUsers } from '@/lib/users.api';
@@ -60,6 +62,7 @@ export function Cronograma() {
   const [selFecha, setSelFecha] = useState<string | null>(iso(hoy));
   const [selId, setSelId] = useState<string | null>(null);
   const [creandoEn, setCreandoEn] = useState<string | null>(null);
+  const [gestionTipos, setGestionTipos] = useState(false);
 
   const desde = vista === 'anio' ? `${anio}-01-01` : iso(semana);
   const hasta = vista === 'anio' ? `${anio}-12-31` : iso(addDays(semana, 6));
@@ -70,9 +73,9 @@ export function Cronograma() {
     placeholderData: keepPreviousData,
     enabled: !!user,
   });
-  const tipos = useQuery({
+    const tipos = useQuery({
     queryKey: ['service-types'],
-    queryFn: listServiceTypes,
+    queryFn: () => listServiceTypes(),
     enabled: esLider,
   });
   const usuarios = useQuery({
@@ -146,9 +149,14 @@ export function Cronograma() {
           <button type="button" className="k-btn k-btn--ghost k-btn--auto" aria-label="Siguiente"
             onClick={() => (vista === 'anio' ? setAnio(anio + 1) : setSemana(addDays(semana, 7)))}>→</button>
           {esLider && (
-            <button type="button" className="k-btn k-btn--auto" onClick={() => setCreandoEn(selFecha ?? iso(hoy))}>
-              + Nuevo servicio
-            </button>
+            <>
+              <button type="button" className="k-btn k-btn--ghost k-btn--auto" onClick={() => setGestionTipos(true)}>
+                Tipos de servicio
+              </button>
+              <button type="button" className="k-btn k-btn--auto" onClick={() => setCreandoEn(selFecha ?? iso(hoy))}>
+                + Nuevo servicio
+              </button>
+            </>
           )}
         </div>
       </header>
@@ -204,6 +212,123 @@ export function Cronograma() {
           onCerrar={() => setCreandoEn(null)}
         />
       )}
+      {gestionTipos && <TiposServicio onCerrar={() => setGestionTipos(false)} />}
+    </div>
+  );
+}
+
+
+// ---------- Tipos de servicio ----------
+const COLORES_TIPO = ['#4ade80', '#60a5fa', '#fbbf24', '#fb923c', '#f472b6', '#a78bfa'];
+
+function TiposServicio(props: { onCerrar: () => void }) {
+  const { onCerrar } = props;
+  const qc = useQueryClient();
+  const [nombre, setNombre] = useState('');
+  const [color, setColor] = useState(COLORES_TIPO[0]);
+  const [error, setError] = useState<string | null>(null);
+
+  const tipos = useQuery({
+    queryKey: ['service-types', 'all'],
+    queryFn: () => listServiceTypes(true),
+  });
+
+  const crear = useMutation({
+    mutationFn: () => createServiceType({ name: nombre.trim(), color }),
+    onSuccess: () => {
+      toast.success('Tipo agregado');
+      setNombre('');
+      setError(null);
+      void qc.invalidateQueries({ queryKey: ['service-types'] });
+    },
+    onError: (e) => setError(getApiError(e)),
+  });
+
+  const actualizar = useMutation({
+    mutationFn: (v: { id: string; active: boolean }) => updateServiceType(v.id, { active: v.active }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ['service-types'] });
+    },
+    onError: (e) => toast.error(getApiError(e)),
+  });
+
+  const enviar = (e: FormEvent) => {
+    e.preventDefault();
+    if (!nombre.trim()) {
+      setError('Escribe un nombre para el tipo.');
+      return;
+    }
+    setError(null);
+    crear.mutate();
+  };
+
+  return (
+    <div role="presentation" onClick={onCerrar}
+      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, zIndex: 50 }}>
+      <div role="dialog" aria-modal="true" aria-label="Tipos de servicio" className="caja"
+        onClick={(e) => e.stopPropagation()}
+        style={{ width: 'min(440px, 100%)', maxHeight: '90vh', overflow: 'auto', display: 'grid', gap: 16 }}>
+        <h2 style={{ margin: 0, fontSize: 18 }}>Tipos de servicio</h2>
+
+        <form onSubmit={enviar} style={{ display: 'grid', gap: 12 }}>
+          <label className="k-field">
+            <span className="k-field__label">Nombre</span>
+            <input className="k-input" value={nombre} onChange={(e) => setNombre(e.target.value)} placeholder="Ej. Entre semana" maxLength={50} />
+          </label>
+
+          <div>
+            <span className="k-field__label">Color</span>
+            <div style={{ display: 'flex', gap: 10, marginTop: 8, flexWrap: 'wrap' }}>
+              {COLORES_TIPO.map((c) => (
+                <button key={c} type="button"
+                  aria-label={c} aria-pressed={color === c}
+                  onClick={() => setColor(c)}
+                  style={{
+                    width: 28, height: 28, borderRadius: 999, background: c, cursor: 'pointer',
+                    border: color === c ? '2px solid var(--fg)' : '2px solid transparent',
+                  }}
+                />
+              ))}
+            </div>
+          </div>
+
+          {error && <p className="k-error" role="alert">{error}</p>}
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <button type="submit" className="k-btn k-btn--auto" disabled={crear.isPending}>
+              {crear.isPending ? 'Agregando…' : 'Agregar tipo'}
+            </button>
+          </div>
+        </form>
+
+        <div style={{ borderTop: '1px solid var(--line)', paddingTop: 12, display: 'grid', gap: 10 }}>
+          {tipos.isPending && <p className="k-muted">Cargando tipos…</p>}
+          {tipos.isError && <p className="ms-err" role="alert">{getApiError(tipos.error)}</p>}
+          {tipos.data?.length === 0 && <p className="k-muted">Todavía no hay tipos.</p>}
+          {tipos.data?.map((t) => (
+            <div key={t.id} style={{ display: 'grid', gridTemplateColumns: '14px 1fr auto', alignItems: 'center', gap: 12 }}>
+              <span style={{ width: 12, height: 12, borderRadius: 999, background: t.color, display: 'inline-block' }} />
+              <div style={{ opacity: t.active ? 1 : 0.5 }}>
+                <strong style={{ textDecoration: t.active ? 'none' : 'line-through' }}>{t.name}</strong>
+              </div>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                <span className="k-muted" style={{ fontSize: 12 }}>{t.active ? 'Activo' : 'Inactivo'}</span>
+                <input
+                  type="checkbox"
+                  checked={t.active}
+                  disabled={actualizar.isPending}
+                  onChange={(e) => actualizar.mutate({ id: t.id, active: e.target.checked })}
+                  aria-label={`${t.active ? 'Desactivar' : 'Activar'} ${t.name}`}
+                />
+              </label>
+            </div>
+          ))}
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <button type="button" className="k-btn k-btn--ghost k-btn--auto" onClick={onCerrar}>Cerrar</button>
+        </div>
+      </div>
     </div>
   );
 }
