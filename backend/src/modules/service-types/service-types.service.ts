@@ -1,12 +1,13 @@
+import { Prisma } from '@prisma/client';
 import { prisma } from '../../lib/prisma.js';
 import type {
   CreateServiceTypeInput,
   UpdateServiceTypeInput,
 } from './service-types.schemas.js';
 
-export async function listServiceTypes(churchId: string) {
+export async function listServiceTypes(churchId: string, includeInactive = false) {
   return prisma.serviceType.findMany({
-    where: { churchId, active: true },
+    where: includeInactive ? { churchId } : { churchId, active: true },
     orderBy: { createdAt: 'asc' },
   });
 }
@@ -24,9 +25,8 @@ export async function getServiceType(churchId: string, id: string) {
 }
 
 export async function createServiceType(churchId: string, input: CreateServiceTypeInput) {
-  // Verificar que no exista otro con el mismo nombre
   const exists = await prisma.serviceType.findFirst({
-    where: { churchId, name: input.name, active: true },
+    where: { churchId, name: input.name },
   });
   if (exists) {
     const err = new Error('Ya existe un tipo de servicio con ese nombre');
@@ -51,21 +51,42 @@ export async function updateServiceType(
   input: UpdateServiceTypeInput
 ) {
   await getServiceType(churchId, id);
-  return prisma.serviceType.update({
-    where: { id },
-    data: {
-      ...(input.name !== undefined && { name: input.name }),
-      ...(input.description !== undefined && { description: input.description }),
-      ...(input.color !== undefined && { color: input.color }),
-      ...(input.icon !== undefined && { icon: input.icon }),
-    },
-  });
+
+  if (input.name !== undefined) {
+    const exists = await prisma.serviceType.findFirst({
+      where: { churchId, name: input.name, NOT: { id } },
+    });
+    if (exists) {
+      const err = new Error('Ya existe un tipo de servicio con ese nombre');
+      (err as Error & { statusCode: number }).statusCode = 409;
+      throw err;
+    }
+  }
+
+  try {
+    return await prisma.serviceType.update({
+      where: { id },
+      data: {
+        ...(input.name !== undefined && { name: input.name }),
+        ...(input.description !== undefined && { description: input.description }),
+        ...(input.color !== undefined && { color: input.color }),
+        ...(input.icon !== undefined && { icon: input.icon }),
+        ...(input.active !== undefined && { active: input.active }),
+      },
+    });
+  } catch (e) {
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === 'P2002') {
+      const err = new Error('Ya existe un tipo de servicio con ese nombre');
+      (err as Error & { statusCode: number }).statusCode = 409;
+      throw err;
+    }
+    throw e;
+  }
 }
 
 export async function deleteServiceType(churchId: string, id: string) {
   await getServiceType(churchId, id);
 
-  // Verificar que no tenga servicios activos
   const servicesCount = await prisma.service.count({
     where: { serviceTypeId: id },
   });
@@ -77,7 +98,6 @@ export async function deleteServiceType(churchId: string, id: string) {
     throw err;
   }
 
-  // Soft delete (marcar como inactivo)
   return prisma.serviceType.update({
     where: { id },
     data: { active: false },

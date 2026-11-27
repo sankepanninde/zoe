@@ -7,7 +7,9 @@ export const createServiceTypeSchema = z.object({
   icon: z.string().max(30).optional().nullable(),
 });
 
-export const updateServiceTypeSchema = createServiceTypeSchema.partial();
+export const updateServiceTypeSchema = createServiceTypeSchema.partial().extend({
+  active: z.boolean().optional(),
+});
 
 export type CreateServiceTypeInput = z.infer<typeof createServiceTypeSchema>;
 export type UpdateServiceTypeInput = z.infer<typeof updateServiceTypeSchema>;

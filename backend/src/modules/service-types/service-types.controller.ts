@@ -5,6 +5,8 @@ import {
   updateServiceTypeSchema,
 } from './service-types.schemas.js';
 
+const MANAGER_ROLES = ['ADMIN', 'LEADER', 'DEV'];
+
 function requireUser(request: FastifyRequest, reply: FastifyReply) {
   if (!request.user) {
     reply.status(401).send({ statusCode: 401, error: 'Unauthorized', message: 'No autenticado' });
@@ -13,24 +15,28 @@ function requireUser(request: FastifyRequest, reply: FastifyReply) {
   return request.user;
 }
 
-function requireAdmin(request: FastifyRequest, reply: FastifyReply) {
+function requireManager(request: FastifyRequest, reply: FastifyReply) {
   const user = requireUser(request, reply);
   if (!user) return null;
-  if (user.role !== 'ADMIN' && user.role !== 'SUPER_ADMIN') {
+  if (!MANAGER_ROLES.includes(user.role)) {
     reply.status(403).send({
       statusCode: 403,
       error: 'Forbidden',
-      message: 'Solo administradores pueden realizar esta acción',
+      message: 'No tienes permisos para administrar tipos de servicio',
     });
     return null;
   }
   return user;
 }
 
-export async function listHandler(request: FastifyRequest, reply: FastifyReply) {
+export async function listHandler(
+  request: FastifyRequest<{ Querystring: { includeInactive?: string } }>,
+  reply: FastifyReply
+) {
   const user = requireUser(request, reply);
   if (!user) return;
-  const types = await service.listServiceTypes(user.churchId);
+  const includeInactive = request.query.includeInactive === 'true' && user.role !== 'SIERVO';
+  const types = await service.listServiceTypes(user.churchId, includeInactive);
   return reply.send({ serviceTypes: types });
 }
 
@@ -45,7 +51,7 @@ export async function getHandler(
 }
 
 export async function createHandler(request: FastifyRequest, reply: FastifyReply) {
-  const user = requireAdmin(request, reply);
+  const user = requireManager(request, reply);
   if (!user) return;
   const input = createServiceTypeSchema.parse(request.body);
   const type = await service.createServiceType(user.churchId, input);
@@ -56,7 +62,7 @@ export async function updateHandler(
   request: FastifyRequest<{ Params: { id: string } }>,
   reply: FastifyReply
 ) {
-  const user = requireAdmin(request, reply);
+  const user = requireManager(request, reply);
   if (!user) return;
   const input = updateServiceTypeSchema.parse(request.body);
   const type = await service.updateServiceType(user.churchId, request.params.id, input);
@@ -67,14 +73,14 @@ export async function deleteHandler(
   request: FastifyRequest<{ Params: { id: string } }>,
   reply: FastifyReply
 ) {
-  const user = requireAdmin(request, reply);
+  const user = requireManager(request, reply);
   if (!user) return;
   await service.deleteServiceType(user.churchId, request.params.id);
   return reply.status(204).send();
 }
 
 export async function seedDefaultsHandler(request: FastifyRequest, reply: FastifyReply) {
-  const user = requireAdmin(request, reply);
+  const user = requireManager(request, reply);
   if (!user) return;
   const created = await service.seedDefaults(user.churchId);
   return reply.status(201).send({ serviceTypes: created, count: created.length });
