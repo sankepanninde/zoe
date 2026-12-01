@@ -321,3 +321,27 @@ select option:checked, select option:hover { background: var(--ink); color: var(
   transition: background-color 9999s ease-out 0s;
 }
 
+/* Notificaciones (sonner) */
+[data-sonner-toaster] { --width: 356px; }
+.k-toast {
+  background: var(--surface) !important;
+  color: var(--fg) !important;
+  border: 1px solid var(--line) !important;
+  border-left: 3px solid var(--line-strong) !important;
+  border-radius: 12px !important;
+  box-shadow: var(--shadow-xl) !important;
+  padding: 14px 16px !important;
+  font-family: "Manrope", system-ui, sans-serif !important;
+}
+.k-toast--success { border-left-color: var(--ok) !important; }
+.k-toast--error { border-left-color: var(--no) !important; }
+.k-toast__title { color: var(--fg) !important; font-size: 14px !important; font-weight: 600 !important; }
+.k-toast__desc { color: var(--muted) !important; font-size: 13px !important; }
+.k-toast__action {
+  background: var(--ink) !important; color: var(--ink-fg) !important;
+  border-radius: 99px !important; border: 0 !important;
+}
+.k-toast__close {
+  background: transparent !important; border: 1px solid var(--line) !important;
+  color: var(--muted) !important;
+}

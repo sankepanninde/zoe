@@ -171,10 +171,14 @@ export function App() {
         <Toaster
           position="top-right"
           toastOptions={{
-            style: {
-              background: 'hsl(var(--surface))',
-              color: 'hsl(var(--foreground))',
-              border: '1px solid hsl(var(--border))',
+            classNames: {
+              toast: 'k-toast',
+              title: 'k-toast__title',
+              description: 'k-toast__desc',
+              actionButton: 'k-toast__action',
+              closeButton: 'k-toast__close',
+              success: 'k-toast--success',
+              error: 'k-toast--error',
             },
           }}
         />
