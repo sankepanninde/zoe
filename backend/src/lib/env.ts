@@ -16,7 +16,7 @@ const envSchema = z.object({
   API_URL: z.string().url().default('http://localhost:4000'),
   
   // CORS_ORIGINS se recibe como string separado por comas y se transforma en array
-  CORS_ORIGINS: z.string().transform((str) => str.split(',').map((s) => s.trim())).default('http://localhost:5173'),
+  CORS_ORIGINS: z.string().default('http://localhost:5173').transform((str) => str.split(',').map((s) => s.trim())),
   
   COOKIE_SECRET: z.string().min(32, 'COOKIE_SECRET debe tener al menos 32 caracteres'),
   COOKIE_DOMAIN: z.string().default('localhost'),
