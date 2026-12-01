@@ -203,6 +203,12 @@
   width: min(440px, 100%);
   max-height: 90vh;
   overflow: auto;
+  display: grid;
+  gap: 18px;
+  background: var(--card-bg);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 22px;
 }
 
 .ms-modal__title {
@@ -381,6 +387,7 @@
 }
 
 @media (max-width: 400px) {
+  .ms-modal { padding: 18px; border-radius: 16px; }
   .ms-modal__actions { flex-direction: column-reverse; }
   .ms-modal__actions .k-btn { width: 100%; }
 }
