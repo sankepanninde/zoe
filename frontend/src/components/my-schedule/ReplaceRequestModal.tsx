@@ -21,7 +21,7 @@ interface Props {
 
 export function ReplaceRequestModal({ service, onClose }: Props) {
   const titleId = useId();
-  const [motivo, setMotivo] = useState('');
+  const [motivo, setMotivo] = useState(MOTIVOS[0]);
   const [detalle, setDetalle] = useState('');
   const [error, setError] = useState<string | null>(null);
 
@@ -48,7 +48,7 @@ export function ReplaceRequestModal({ service, onClose }: Props) {
     e.preventDefault();
     const reason = (motivo === OTRO ? detalle : motivo).trim();
     if (!reason) {
-      setError('Selecciona un motivo o descríbelo.');
+      setError(motivo === OTRO ? 'Describe el motivo.' : 'Selecciona un motivo.');
       return;
     }
     if (reason.length > MAX_CARACTERES) {
@@ -67,42 +67,54 @@ export function ReplaceRequestModal({ service, onClose }: Props) {
       }}
     >
       <div role="dialog" aria-modal="true" aria-labelledby={titleId} className="k-panel ms-modal">
-        <h2 id={titleId} className="ms-modal__title">
-          Solicitar reemplazo
-        </h2>
-        <p className="k-muted">
-          {formatFechaLarga(service.date)} · {service.startTime} · {service.assignment.position}
-        </p>
+        <div>
+          <p className="ms-modal__eyebrow">Mi turno</p>
+          <h2 id={titleId} className="ms-modal__title">
+            Solicitar reemplazo
+          </h2>
+          <p className="ms-modal__contexto">
+            {formatFechaLarga(service.date)} · {service.startTime} · {service.assignment.position}
+          </p>
+        </div>
 
         <form onSubmit={submit} noValidate>
-          <fieldset className="ms-radios" disabled={ocupado}>
-            <legend className="k-label">Motivo</legend>
+          <fieldset className="ms-motivos" disabled={ocupado}>
+            <legend>Motivo</legend>
             {[...MOTIVOS, OTRO].map((m) => (
-              <label key={m}>
+              <label key={m} className="ms-motivo">
                 <input
                   type="radio"
                   name="motivo"
                   value={m}
                   checked={motivo === m}
-                  onChange={() => setMotivo(m)}
+                  onChange={() => {
+                    setMotivo(m);
+                    setError(null);
+                  }}
                 />
-                <span>{m === OTRO ? 'Otro (escribe abajo)' : m}</span>
+                <span className="ms-motivo__marca" aria-hidden="true" />
+                <span className="ms-motivo__texto">{m === OTRO ? 'Otro' : m}</span>
               </label>
             ))}
           </fieldset>
 
           {motivo === OTRO && (
-            <label className="k-field">
-              <span className="k-field__label">Describe el motivo</span>
+            <div className="ms-detalle-otro">
+              <label htmlFor="ms-detalle">Describe el motivo</label>
               <textarea
+                id="ms-detalle"
                 className="k-input"
                 rows={3}
                 maxLength={MAX_CARACTERES}
                 value={detalle}
                 onChange={(e) => setDetalle(e.target.value)}
                 disabled={ocupado}
+                placeholder="Cuéntale brevemente al líder qué pasó…"
               />
-            </label>
+              <p className={`ms-contador ${detalle.length >= 480 ? 'ms-contador--limite' : ''}`}>
+                {detalle.length} / {MAX_CARACTERES}
+              </p>
+            </div>
           )}
 
           {error && (
