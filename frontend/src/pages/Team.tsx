@@ -19,23 +19,24 @@ import { getApiError } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import type { User, UserRole } from '@/types';
 import { Avatar } from '@/components/ui/Avatar';
+import './Team.css';
 
 // ===========================================
 // LABELS
 // ===========================================
 
 const roleLabels: Record<UserRole, string> = {
-    DEV: 'Desarrollador',
+  DEV: 'Desarrollador',
   ADMIN: 'Administrador',
   LEADER: 'Líder',
   SIERVO: 'Siervo',
 };
 
-const roleColors: Record<UserRole, string> = {
-    DEV: 'bg-purple-100 text-purple-700',
-  ADMIN: 'bg-primary-100 text-primary-700',
-  LEADER: 'bg-warning-light text-warning-dark',
-  SIERVO: 'bg-success-light text-success-dark',
+const roleBadgeClass: Record<UserRole, string> = {
+  DEV: 'team-badge--dev',
+  ADMIN: 'team-badge--admin',
+  LEADER: 'team-badge--leader',
+  SIERVO: 'team-badge--siervo',
 };
 
 // ===========================================
@@ -119,9 +120,9 @@ export function Team() {
 
   return (
     <AppLayout title="Equipo" subtitle="Personas que sirven en tu iglesia">
-      <div className="space-y-5">
+      <div className="team-page">
         {/* Stats */}
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="team-stats">
           <StatCard label="Total" value={stats.total} tone="primary" />
           <StatCard label="Activos" value={stats.active} tone="success" />
           <StatCard label="Líderes" value={stats.leaders} tone="warning" />
@@ -129,23 +130,23 @@ export function Team() {
         </div>
 
         {/* Toolbar */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-1 flex-wrap items-center gap-3">
-            <div className="relative min-w-[220px] flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-foreground-subtle" />
+        <div className="team-toolbar">
+          <div className="team-toolbar__filters">
+            <div className="team-search">
+              <Search className="h-3.5 w-3.5" />
               <input
                 type="text"
                 placeholder="Buscar por nombre o email..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                className="zoe-input pl-9"
+                className="k-input"
               />
             </div>
 
             <select
               value={filterMinistry}
               onChange={(e) => setFilterMinistry(e.target.value)}
-              className="zoe-filter-select"
+              className="k-select"
             >
               <option value="">Todos los ministerios</option>
               {ministries.map((m) => (
@@ -158,7 +159,7 @@ export function Team() {
             <select
               value={filterRole}
               onChange={(e) => setFilterRole(e.target.value)}
-              className="zoe-filter-select"
+              className="k-select"
             >
               <option value="">Todos los roles</option>
               <option value="ADMIN">Administradores</option>
@@ -166,18 +167,17 @@ export function Team() {
               <option value="SIERVO">Siervos</option>
             </select>
 
-            <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-foreground-muted">
+            <label className="team-check">
               <input
                 type="checkbox"
                 checked={showInactive}
                 onChange={(e) => setShowInactive(e.target.checked)}
-                className="h-3.5 w-3.5 rounded border-border"
               />
               Mostrar inactivos
             </label>
           </div>
 
-          <button onClick={handleOpenCreate} className="zoe-btn-primary">
+          <button onClick={handleOpenCreate} className="k-btn k-btn--auto">
             <Plus className="h-4 w-4" />
             Nuevo usuario
           </button>
@@ -185,33 +185,33 @@ export function Team() {
 
         {/* Lista */}
         {isLoading ? (
-          <div className="zoe-card flex items-center justify-center py-20">
-            <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+          <div className="team-loading">
+            <div className="team-spinner" />
           </div>
         ) : filtered.length === 0 ? (
-          <div className="zoe-card flex flex-col items-center justify-center py-16 text-center">
-            <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10">
-              <Users className="h-6 w-6 text-primary" />
+          <div className="team-empty">
+            <div className="team-empty__icon">
+              <Users className="h-6 w-6" />
             </div>
-            <h3 className="mt-4 font-display text-lg font-semibold text-foreground">
+            <h3 className="team-empty__title">
               {search || filterRole || filterMinistry
                 ? 'No hay resultados'
                 : 'Sin usuarios todavía'}
             </h3>
-            <p className="mt-1 max-w-sm text-sm text-foreground-muted">
+            <p className="team-empty__desc">
               {search || filterRole || filterMinistry
                 ? 'Prueba con otra búsqueda o filtro.'
                 : 'Agrega a las personas que sirven en tu iglesia.'}
             </p>
             {!search && !filterRole && !filterMinistry && (
-              <button onClick={handleOpenCreate} className="zoe-btn-primary mt-5">
+              <button onClick={handleOpenCreate} className="k-btn k-btn--auto">
                 <Plus className="h-4 w-4" />
                 Agregar el primero
               </button>
             )}
           </div>
         ) : (
-          <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
+          <div className="team-grid">
             {filtered.map((user) => (
               <UserCard
                 key={user.id}
@@ -250,32 +250,14 @@ function StatCard({
   value: number;
   tone: 'primary' | 'success' | 'warning' | 'purple';
 }) {
-  const tones = {
-    primary: 'bg-primary/10 text-primary',
-    success: 'bg-success-light text-success-dark',
-    warning: 'bg-warning-light text-warning-dark',
-    purple: 'bg-purple-100 text-purple-700',
-  };
-
   return (
-    <div className="zoe-card !p-3.5">
-      <div className="flex items-center gap-3">
-        <div
-          className={cn(
-            'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg',
-            tones[tone]
-          )}
-        >
-          <Users className="h-4 w-4" />
-        </div>
-        <div className="min-w-0">
-          <p className="truncate text-[11px] font-medium uppercase tracking-wide text-foreground-subtle">
-            {label}
-          </p>
-          <p className="font-display text-xl font-semibold leading-tight tabular-nums text-foreground">
-            {value}
-          </p>
-        </div>
+    <div className="team-stat">
+      <div className={cn('team-stat__icon', `team-stat__icon--${tone}`)}>
+        <Users className="h-4 w-4" />
+      </div>
+      <div className="min-w-0">
+        <p className="team-stat__label">{label}</p>
+        <p className="team-stat__value">{value}</p>
       </div>
     </div>
   );
@@ -297,14 +279,9 @@ function UserCard({
   const ministries = user.ministries ?? [];
 
   return (
-    <div
-      className={cn(
-        'zoe-card group relative !p-4 transition-all hover:-translate-y-0.5 hover:shadow-glow',
-        !user.active && 'opacity-60'
-      )}
-    >
+    <div className={cn('team-card', !user.active && 'team-card--inactive')}>
       {/* Header */}
-      <div className="flex items-start gap-3">
+      <div className="team-card__header">
         <Avatar
           name={user.name}
           avatarUrl={user.avatarUrl}
@@ -312,32 +289,23 @@ function UserCard({
           className={!user.active ? 'opacity-50' : ''}
         />
         <div className="min-w-0 flex-1">
-          <p className="truncate font-medium text-foreground">{user.name}</p>
-          <span
-            className={cn(
-              'mt-1 inline-block rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide',
-              roleColors[user.role as UserRole]
-            )}
-          >
+          <p className="team-card__name">{user.name}</p>
+          <span className={cn('team-badge', roleBadgeClass[user.role as UserRole])}>
             {roleLabels[user.role as UserRole]}
           </span>
-          {!user.active && (
-            <span className="ml-1.5 inline-block rounded-full bg-foreground-subtle/20 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-foreground-subtle">
-              Inactivo
-            </span>
-          )}
+          {!user.active && <span className="team-badge team-badge--inactive">Inactivo</span>}
         </div>
       </div>
 
       {/* Contacto */}
-      <div className="mt-3 space-y-1.5 border-t border-border pt-3">
-        <div className="flex items-center gap-2 text-xs text-foreground-muted">
-          <Mail className="h-3 w-3 shrink-0" />
+      <div className="team-card__contact">
+        <div className="team-card__row">
+          <Mail className="h-3 w-3" />
           <span className="truncate">{user.email}</span>
         </div>
         {user.phone && (
-          <div className="flex items-center gap-2 text-xs text-foreground-muted">
-            <Phone className="h-3 w-3 shrink-0" />
+          <div className="team-card__row">
+            <Phone className="h-3 w-3" />
             <span className="truncate">{user.phone}</span>
           </div>
         )}
@@ -345,43 +313,31 @@ function UserCard({
 
       {/* Ministerios */}
       {ministries.length > 0 ? (
-        <div className="mt-3 flex flex-wrap gap-1.5 border-t border-border pt-3">
+        <div className="team-card__ministries">
           {ministries.map((um) => (
             <span
               key={um.id}
-              className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold text-white"
+              className="team-chip"
               style={{ backgroundColor: um.ministry.color }}
             >
               {um.isLeader && <Crown className="h-2.5 w-2.5" />}
               {um.ministry.name}
-              {um.position && (
-                <span className="opacity-80">· {um.position}</span>
-              )}
+              {um.position && <span className="opacity-80">· {um.position}</span>}
             </span>
           ))}
         </div>
       ) : (
-        <div className="mt-3 border-t border-border pt-3">
-          <span className="text-[10px] italic text-foreground-subtle">
-            Sin ministerios asignados
-          </span>
-        </div>
+        <div className="team-card__empty">Sin ministerios asignados</div>
       )}
 
       {/* Acciones */}
-      <div className="mt-3 flex gap-2 border-t border-border pt-3 opacity-0 transition-opacity group-hover:opacity-100">
-        <button
-          onClick={onEdit}
-          className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-surface-elevated py-1.5 text-xs font-medium text-foreground hover:bg-border"
-        >
+      <div className="team-card__actions">
+        <button onClick={onEdit} className="team-card__btn">
           <Edit className="h-3 w-3" />
           Editar
         </button>
         {user.active && (
-          <button
-            onClick={onDelete}
-            className="flex items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium text-danger hover:bg-danger/10"
-          >
+          <button onClick={onDelete} className="team-card__btn team-card__btn--danger">
             <Trash2 className="h-3 w-3" />
           </button>
         )}
