@@ -291,6 +291,9 @@ body {
 .k-page__top { display: flex; justify-content: space-between; align-items: center; gap: 16px; font-size: 13px; color: var(--muted); }
 .k-page__main { display: grid; place-items: center; padding-block: 24px; }
 .k-login-card { width: 100%; max-width: 420px; display: grid; gap: 40px; border: 1px solid var(--line); border-radius: 16px; padding: 44px 36px; background: var(--surface); }
+.k-login-card { width: 100%; max-width: 420px; display: grid; gap: 40px; border: 1px solid var(--line); border-radius: 16px; padding: 44px 36px; background: var(--surface); box-shadow: var(--shadow-xl); }
+.k-card { width: 100%; max-width: 420px; display: grid; gap: 6px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 20px; align-content: start; box-shadow: var(--shadow-xl); }
+.k-sheet { background: var(--surface); color: var(--fg); width: 100%; max-width: 680px; max-height: calc(100vh - 32px); overflow: auto; border: 1px solid var(--line); border-radius: 16px; padding: 32px; display: grid; gap: 20px; box-shadow: var(--shadow-xl); }
 
 /* Menú desplegable nativo: en tema oscuro, con las mismas superficies del kit. */
 select { color-scheme: dark; }

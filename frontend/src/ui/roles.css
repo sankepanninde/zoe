@@ -2,7 +2,7 @@
 .k-dash .rol .hello { display: grid; gap: 6px; }
 .k-dash .rol .hello h1 { font-weight: 700; font-size: clamp(30px, 4.5vw, 42px); letter-spacing: -0.05em; line-height: 1.05; }
 .k-dash .rol .hello p { color: var(--muted); font-size: 14px; }
-.k-dash .rol .card { background: var(--card-bg); border: 1px solid var(--line); border-radius: 16px; padding: 20px; display: grid; gap: 10px; align-content: start; }
+.k-dash .rol .card { background: var(--card-bg); border: 1px solid var(--line); border-radius: 16px; padding: 20px; display: grid; gap: 10px; align-content: start; box-shadow: var(--shadow-xl); }
 .k-dash .rol .card-title { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 600; }
 .k-dash .rol .big { font-size: 40px; font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -0.05em; }
 .k-dash .rol .muted { color: var(--muted); font-size: 13px; }
@@ -29,7 +29,7 @@
 .k-dash .rol .status--mute { color: var(--muted); }
 .k-dash .rol .day { display: grid; gap: 10px; }
 .k-dash .rol .day-head { font-size: 12px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 600; }
-.k-dash .rol .svc { display: grid; gap: 6px; padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
+.k-dash .rol .svc { display: grid; gap: 6px; padding: 14px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); box-shadow: var(--shadow-xl); }
 .k-dash .rol .svc-time { font-variant-numeric: tabular-nums; font-size: 15px; font-weight: 500; }
 .k-dash .rol .mins { display: grid; gap: 4px; font-size: 13px; }
 .k-dash .rol .mins span { color: var(--muted); }

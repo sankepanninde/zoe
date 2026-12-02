@@ -7,7 +7,7 @@
 .k-dash .seg { display: inline-grid; grid-auto-flow: column; border: 1px solid var(--line); border-radius: 99px; padding: 3px; background: var(--surface); }
 .k-dash .seg button { background: none; border: 0; padding: 6px 14px; border-radius: 99px; color: var(--muted); font-size: 13px; }
 .k-dash .seg button[aria-pressed="true"] { background: var(--ink); color: var(--ink-fg); }
-.k-dash .card { background: var(--card-bg); border: 1px solid var(--line); border-radius: 16px; padding: 20px; display: grid; gap: 6px; align-content: start; }
+.k-dash .card { background: var(--card-bg); border: 1px solid var(--line); border-radius: 16px; padding: 20px; display: grid; gap: 6px; align-content: start; box-shadow: var(--shadow-xl); }
 .k-dash .card .label { font-size: 12px; color: var(--muted); }
 .k-dash .stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
 .k-dash .stat .n { font-size: clamp(36px, 5vw, 48px); font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: -0.05em; }
@@ -71,7 +71,7 @@
 .k-dash .igl-state.ok { color: var(--ok); }
 .k-dash .igl-state.bad { color: var(--danger); }
 .k-dash .scrim { position: fixed; inset: 0; background: rgba(0,0,0,0.42); display: grid; place-items: center; padding: 16px; z-index: 10; }
-.k-dash .sheet { background: var(--surface); color: var(--fg); width: 100%; max-width: 620px; max-height: calc(100vh - 32px); overflow: auto; border: 1px solid var(--line); border-radius: 16px; padding: 28px; display: grid; gap: 18px; }
+.k-dash .sheet { background: var(--surface); color: var(--fg); width: 100%; max-width: 620px; max-height: calc(100vh - 32px); overflow: auto; border: 1px solid var(--line); border-radius: 16px; padding: 28px; display: grid; gap: 18px; box-shadow: var(--shadow-xl); }
 .k-dash .sheet h2 { font-weight: 400; font-size: 24px; line-height: 1.2; letter-spacing: -0.05em; }
 .k-dash .sheet .body { white-space: pre-line; }
 .k-dash .sheet .close { justify-self: end; }
