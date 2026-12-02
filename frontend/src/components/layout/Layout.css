@@ -1,0 +1,140 @@
+/* Marco de la app (AppLayout + Header), sobre los tokens de kit.css. */
+
+.k-shell {
+  display: flex;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.k-shell__col {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.k-shell__main {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+.k-shell__content {
+  width: 100%;
+  max-width: 1152px;
+  margin: 0 auto;
+  padding: 16px 16px 112px;
+  animation: k-fade-in 0.3s ease-out;
+}
+@media (min-width: 768px) {
+  .k-shell__content { padding: 24px 24px 112px; }
+}
+@media (min-width: 1024px) {
+  .k-shell__content { padding: 32px 32px 32px 96px; }
+}
+
+@keyframes k-fade-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .k-shell__content { animation: none; }
+}
+
+/* Encabezado */
+.k-header {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  height: 64px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 16px;
+  background: var(--elevated);
+  border-bottom: 1px solid var(--line);
+}
+@media (min-width: 1024px) {
+  .k-header { padding: 0 32px; }
+}
+
+.k-header__left {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 12px;
+}
+.k-header__text { min-width: 0; }
+
+.k-header__title {
+  margin: 0;
+  font-family: 'Manrope', system-ui, sans-serif;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.k-header__sub {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.k-header__right {
+  display: none;
+  align-items: center;
+  gap: 12px;
+}
+@media (min-width: 640px) {
+  .k-header__right { display: flex; }
+}
+
+.k-header__church {
+  min-width: 0;
+  text-align: right;
+}
+.k-header__name {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.k-header__plan {
+  margin: 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.k-header__plan b {
+  font-weight: 600;
+  color: var(--mist);
+  text-transform: uppercase;
+}
+
+.k-header__badge {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: var(--ink);
+  color: var(--ink-fg);
+  font-size: 14px;
+  font-weight: 700;
+}
