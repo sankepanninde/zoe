@@ -300,3 +300,19 @@
   .team-toolbar { flex-direction: column; align-items: stretch; }
   .team-toolbar__filters { flex-direction: column; align-items: stretch; }
 }
+/* Ajustes de la barra de herramientas */
+.team-toolbar__filters > * { flex: 0 0 auto; }
+.team-search { flex: 1 1 260px; }
+.team-toolbar .k-select {
+  width: auto;
+  min-width: 190px;
+  height: 44px;
+}
+.team-toolbar .k-btn {
+  width: auto;
+  flex: none;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
