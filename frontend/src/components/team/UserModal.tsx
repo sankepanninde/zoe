@@ -10,6 +10,7 @@ import { createUser, updateUser, changeUserPassword } from '@/lib/users.api';
 import { listMinistries } from '@/lib/ministries.api';
 import { cn } from '@/lib/utils';
 import type { Ministry, User, UserMinistryInput } from '@/types';
+import './user-modal.css';
 
 // ===========================================
 // SCHEMA BASE
@@ -231,102 +232,78 @@ export function UserModal({ open, user, onClose, onSuccess }: UserModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-sm"
+      className="um-backdrop"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="zoe-card flex max-h-[90vh] w-full max-w-2xl animate-fade-in flex-col !p-0">
+      <div className="um-card" role="dialog" aria-modal="true">
         {/* HEADER */}
-        <div className="flex items-center justify-between border-b border-border px-6 py-4">
-          <h3 className="font-display text-lg font-semibold text-foreground">
-            {isEditing ? 'Editar usuario' : 'Nuevo usuario'}
-          </h3>
-          <button
-            onClick={onClose}
-            className="rounded-lg p-1.5 text-foreground-subtle hover:bg-surface-elevated hover:text-foreground"
-          >
+        <div className="um-head">
+          <h3 className="um-title">{isEditing ? 'Editar usuario' : 'Nuevo usuario'}</h3>
+          <button type="button" onClick={onClose} className="um-close" aria-label="Cerrar">
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* FORM (scrollable) */}
-        <form
-          onSubmit={handleSubmit(onSubmit)}
-          className="flex flex-1 flex-col overflow-hidden"
-        >
-          <div className="flex-1 space-y-4 overflow-y-auto p-6">
+        <form onSubmit={handleSubmit(onSubmit)} className="um-form">
+          <div className="um-body">
             {/* Nombre + Teléfono */}
-            <div className="grid gap-4 md:grid-cols-2">
-              <div>
-                <label className="zoe-label">Nombre completo</label>
+            <div className="um-row">
+              <div className="um-field">
+                <label className="um-label">Nombre completo</label>
                 <input
                   type="text"
                   {...register('name')}
                   placeholder="Juan Pérez"
-                  className="zoe-input"
+                  className="um-input"
                 />
-                {errors.name && (
-                  <p className="mt-1.5 text-xs text-danger">
-                    {errors.name.message}
-                  </p>
-                )}
+                {errors.name && <p className="um-err">{errors.name.message}</p>}
               </div>
-              <div>
-                <label className="zoe-label">Teléfono</label>
+              <div className="um-field">
+                <label className="um-label">Teléfono</label>
                 <input
                   type="tel"
                   {...register('phone')}
                   placeholder="+57 300 1234567"
-                  className="zoe-input"
+                  className="um-input"
                 />
               </div>
             </div>
 
             {/* Email */}
-            <div>
-              <label className="zoe-label">Email</label>
+            <div className="um-field">
+              <label className="um-label">Email</label>
               <input
                 type="email"
                 {...register('email')}
                 placeholder="juan@iglesia.com"
                 disabled={isEditing}
-                className="zoe-input disabled:cursor-not-allowed disabled:opacity-60"
+                className="um-input"
               />
-              {isEditing && (
-                <p className="mt-1.5 text-xs text-foreground-subtle">
-                  El email no se puede cambiar
-                </p>
-              )}
-              {errors.email && (
-                <p className="mt-1.5 text-xs text-danger">
-                  {errors.email.message}
-                </p>
-              )}
+              {isEditing && <p className="um-hint">El email no se puede cambiar</p>}
+              {errors.email && <p className="um-err">{errors.email.message}</p>}
             </div>
 
             {/* Contraseña (solo crear) */}
             {!isEditing && (
-              <div>
-                <label className="zoe-label">Contraseña temporal</label>
+              <div className="um-field">
+                <label className="um-label">Contraseña temporal</label>
                 <input
                   type="password"
                   {...register('password')}
                   placeholder="Mínimo 8 caracteres"
-                  className="zoe-input"
+                  className="um-input"
                 />
-                {errors.password && (
-                  <p className="mt-1.5 text-xs text-danger">
-                    {errors.password.message}
-                  </p>
-                )}
+                {errors.password && <p className="um-err">{errors.password.message}</p>}
               </div>
             )}
 
             {/* Rol */}
-            <div>
-              <label className="zoe-label">Rol</label>
-              <select {...register('role')} className="zoe-input">
+            <div className="um-field">
+              <label className="um-label">Rol</label>
+              <select {...register('role')} className="um-input">
                 <option value="SIERVO">Siervo</option>
                 <option value="LEADER">Líder</option>
                 <option value="ADMIN">Administrador</option>
@@ -334,101 +311,69 @@ export function UserModal({ open, user, onClose, onSuccess }: UserModalProps) {
             </div>
 
             {/* MINISTERIOS */}
-            <div className="border-t border-border pt-4">
-              <div className="mb-3 flex items-center justify-between">
+            <div className="um-section">
+              <div className="um-section-head">
                 <div>
-                  <label className="zoe-label !mb-0">Ministerios</label>
-                  <p className="text-xs text-foreground-subtle">
-                    Selecciona los ministerios donde sirve esta persona
-                  </p>
+                  <h4 className="um-section-title">Ministerios</h4>
+                  <p className="um-hint">Selecciona los ministerios donde sirve esta persona</p>
                 </div>
                 {selectedCount > 0 && (
-                  <span className="rounded-full bg-primary/10 px-2.5 py-1 text-[11px] font-semibold text-primary">
+                  <span className="um-count">
                     {selectedCount} seleccionado{selectedCount !== 1 ? 's' : ''}
                   </span>
                 )}
               </div>
 
               {loadingMinistries ? (
-                <div className="flex justify-center py-6">
-                  <Loader2 className="h-5 w-5 animate-spin text-primary" />
+                <div style={{ display: 'flex', justifyContent: 'center', padding: '24px 0' }}>
+                  <Loader2 className="um-spin h-5 w-5" style={{ color: 'var(--focus)' }} />
                 </div>
               ) : ministries.length === 0 ? (
-                <p className="rounded-xl border border-dashed border-border bg-surface-elevated/50 p-4 text-center text-xs text-foreground-subtle">
+                <p className="um-empty">
                   No hay ministerios configurados. Contacta al administrador.
                 </p>
               ) : (
-                <div className="space-y-2">
+                <div className="um-list">
                   {ministries.map((m) => {
                     const selected = !!selectedMinistries[m.id];
                     const data = selectedMinistries[m.id];
                     return (
-                      <div
-                        key={m.id}
-                        className={cn(
-                          'rounded-xl border transition-all',
-                          selected
-                            ? 'border-primary/40 bg-primary/5'
-                            : 'border-border bg-surface hover:border-border/80'
-                        )}
-                      >
+                      <div key={m.id} className={cn('um-ministry', selected && 'um-ministry--on')}>
                         <button
                           type="button"
                           onClick={() => toggleMinistry(m)}
-                          className="flex w-full items-center gap-3 p-3 text-left"
+                          className="um-ministry__btn"
                         >
-                          <div
-                            className={cn(
-                              'flex h-5 w-5 shrink-0 items-center justify-center rounded border-2 transition-all',
-                              selected
-                                ? 'border-primary bg-primary text-white'
-                                : 'border-border'
-                            )}
-                          >
+                          <span className={cn('um-check', selected && 'um-check--on')}>
                             {selected && <Check className="h-3 w-3" />}
-                          </div>
+                          </span>
 
-                          <div
-                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-white"
-                            style={{ backgroundColor: m.color }}
-                          >
-                            <span
-                              className="material-symbols-outlined"
-                              style={{ fontSize: 16 }}
-                            >
+                          <span className="um-dot" style={{ backgroundColor: m.color }}>
+                            <span className="material-symbols-outlined" style={{ fontSize: 16 }}>
                               {m.icon || 'groups'}
                             </span>
-                          </div>
-
-                          <span className="flex-1 text-sm font-medium text-foreground">
-                            {m.name}
                           </span>
+
+                          <span className="um-ministry__name">{m.name}</span>
                         </button>
 
                         {selected && data && (
-                          <div className="space-y-2 border-t border-border/60 px-3 py-2.5">
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                onClick={() => toggleLeader(m.id)}
-                                className={cn(
-                                  'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-semibold transition-all',
-                                  data.isLeader
-                                    ? 'bg-warning-light text-warning-dark'
-                                    : 'bg-surface-elevated text-foreground-subtle hover:bg-border'
-                                )}
-                              >
-                                <Crown className="h-3 w-3" />
-                                {data.isLeader ? 'Es líder' : 'Marcar como líder'}
-                              </button>
-                            </div>
+                          <div className="um-ministry__more">
+                            <button
+                              type="button"
+                              onClick={() => toggleLeader(m.id)}
+                              className={cn('um-leader', data.isLeader && 'um-leader--on')}
+                            >
+                              <Crown className="h-3 w-3" />
+                              {data.isLeader ? 'Es líder' : 'Marcar como líder'}
+                            </button>
 
                             <input
                               type="text"
                               value={data.position}
                               onChange={(e) => setPosition(m.id, e.target.value)}
                               placeholder="Posición (ej: FOH, Monitores, Streaming)"
-                              className="zoe-input !py-1.5 !text-xs"
+                              className="um-input um-input--sm"
                             />
                           </div>
                         )}
@@ -439,26 +384,22 @@ export function UserModal({ open, user, onClose, onSuccess }: UserModalProps) {
               )}
             </div>
 
-            {/* =========================================== */}
             {/* SEGURIDAD — RESET PASSWORD (solo editar) */}
-            {/* =========================================== */}
             {isEditing && (
-              <div className="border-t border-border pt-4">
-                <div className="flex items-center justify-between">
+              <div className="um-section">
+                <div className="um-section-head">
                   <div>
-                    <label className="zoe-label !mb-0 flex items-center gap-1.5">
+                    <h4 className="um-section-title">
                       <KeyRound className="h-3.5 w-3.5" />
                       Seguridad
-                    </label>
-                    <p className="text-xs text-foreground-subtle">
-                      Restablece la contraseña del usuario
-                    </p>
+                    </h4>
+                    <p className="um-hint">Restablece la contraseña del usuario</p>
                   </div>
                   {!showPasswordReset && (
                     <button
                       type="button"
                       onClick={() => setShowPasswordReset(true)}
-                      className="rounded-lg px-3 py-1.5 text-xs font-semibold text-primary hover:bg-primary/10"
+                      className="um-link"
                     >
                       Cambiar contraseña
                     </button>
@@ -466,10 +407,10 @@ export function UserModal({ open, user, onClose, onSuccess }: UserModalProps) {
                 </div>
 
                 {showPasswordReset && (
-                  <div className="mt-3 rounded-xl border border-warning-light bg-warning-light/40 p-3">
-                    <p className="mb-2 text-xs text-warning-dark">
-                      <strong>Atención:</strong> al cambiar la contraseña, el usuario tendrá
-                      que iniciar sesión de nuevo en todos sus dispositivos.
+                  <div className="um-warn">
+                    <p>
+                      <strong>Atención:</strong> al cambiar la contraseña, el usuario tendrá que
+                      iniciar sesión de nuevo en todos sus dispositivos.
                     </p>
                     <input
                       type="password"
@@ -477,12 +418,10 @@ export function UserModal({ open, user, onClose, onSuccess }: UserModalProps) {
                       onChange={(e) => setNewPassword(e.target.value)}
                       placeholder="Nueva contraseña (mínimo 8 caracteres)"
                       autoComplete="new-password"
-                      className="zoe-input !py-2 text-sm"
+                      className="um-input"
                     />
-                    {passwordError && (
-                      <p className="mt-1.5 text-xs text-danger">{passwordError}</p>
-                    )}
-                    <div className="mt-3 flex gap-2">
+                    {passwordError && <p className="um-err">{passwordError}</p>}
+                    <div className="um-actions">
                       <button
                         type="button"
                         onClick={() => {
@@ -491,7 +430,7 @@ export function UserModal({ open, user, onClose, onSuccess }: UserModalProps) {
                           setPasswordError('');
                         }}
                         disabled={passwordMutation.isPending}
-                        className="zoe-btn-secondary flex-1 !py-2 text-xs"
+                        className="um-btn um-btn--sm um-btn--flex"
                       >
                         Cancelar
                       </button>
@@ -499,11 +438,11 @@ export function UserModal({ open, user, onClose, onSuccess }: UserModalProps) {
                         type="button"
                         onClick={handleResetPassword}
                         disabled={passwordMutation.isPending}
-                        className="zoe-btn-primary flex-1 !py-2 text-xs"
+                        className="um-btn um-btn--sm um-btn--primary um-btn--flex"
                       >
                         {passwordMutation.isPending ? (
                           <>
-                            <Loader2 className="h-3 w-3 animate-spin" />
+                            <Loader2 className="um-spin h-3 w-3" />
                             Actualizando...
                           </>
                         ) : (
@@ -518,19 +457,14 @@ export function UserModal({ open, user, onClose, onSuccess }: UserModalProps) {
           </div>
 
           {/* FOOTER */}
-          <div className="flex justify-end gap-3 border-t border-border bg-surface-elevated/30 px-6 py-4">
-            <button
-              type="button"
-              onClick={onClose}
-              className="zoe-btn-secondary"
-              disabled={isLoading}
-            >
+          <div className="um-foot">
+            <button type="button" onClick={onClose} className="um-btn" disabled={isLoading}>
               Cancelar
             </button>
-            <button type="submit" className="zoe-btn-primary" disabled={isLoading}>
+            <button type="submit" className="um-btn um-btn--primary" disabled={isLoading}>
               {isLoading ? (
                 <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <Loader2 className="um-spin h-4 w-4" />
                   Guardando...
                 </>
               ) : isEditing ? (
