@@ -125,3 +125,13 @@
 @media (max-width: 899px) {
   .fey-shell { padding-left: 0; padding-bottom: 110px; }
 }
+/* Alinear con la paleta de kit.css (blanco sobre negro, sin morado) */
+.fey-logo,
+.fey-avatar {
+  background: var(--ink);
+  color: var(--ink-fg);
+}
+.fey-rail {
+  background: var(--elevated);
+  border-right-color: var(--line);
+}
