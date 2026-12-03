@@ -1,0 +1,140 @@
+/* Marco del Resumen General (DashboardLayout), sobre los tokens de kit.css. */
+
+.dl-root {
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.dl-wrap {
+  display: flex;
+  min-height: 100vh;
+  max-width: 1600px;
+  margin: 0 auto;
+  gap: 24px;
+  padding: 16px 16px 112px;
+}
+@media (min-width: 768px) {
+  .dl-wrap { padding: 24px 24px 112px; }
+}
+@media (min-width: 1024px) {
+  .dl-wrap { padding: 28px 28px 28px; }
+}
+
+.dl-main {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 24px;
+}
+@media (min-width: 1024px) {
+  .dl-main { padding-left: 80px; }
+}
+
+/* Encabezado */
+.dl-head {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-top: 4px;
+}
+@media (min-width: 768px) {
+  .dl-head {
+    flex-direction: row;
+    align-items: flex-start;
+    justify-content: space-between;
+  }
+}
+
+.dl-head__left {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: flex-start;
+  gap: 12px;
+}
+.dl-head__text { min-width: 0; flex: 1; }
+
+.dl-crumb {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+}
+.dl-crumb__church {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dl-crumb__dot {
+  width: 4px;
+  height: 4px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--muted);
+}
+.dl-crumb__date { text-transform: capitalize; }
+
+.dl-title {
+  margin: 0;
+  font-family: 'Manrope', system-ui, sans-serif;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--fg);
+}
+@media (min-width: 640px) {
+  .dl-title { font-size: 30px; }
+}
+
+.dl-chips {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+.dl-chip {
+  padding: 6px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--mist);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s;
+}
+.dl-chip:hover { border-color: var(--line-strong); color: var(--fg); }
+.dl-chip--active {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--ink-fg);
+}
+
+/* Acciones del encabezado */
+.dl-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.dl-search {
+  position: relative;
+  display: none;
+}
+@media (min-width: 1024px) {
+  .dl-search { display: block; }
+}
+.dl-search svg {
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}
