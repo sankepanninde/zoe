@@ -348,3 +348,13 @@ select option:checked, select option:hover { background: var(--ink); color: var(
   background: transparent !important; border: 1px solid var(--line) !important;
   color: var(--muted) !important;
 }
+/* Tarjeta de panel genérica (usada en Cronograma y otras pantallas) */
+.caja {
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--card-bg);
+  padding: 22px;
+  display: grid;
+  gap: 16px;
+  box-shadow: var(--shadow-xl);
+}
