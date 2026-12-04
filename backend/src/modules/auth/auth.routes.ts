@@ -11,7 +11,7 @@ export async function authRoutes(app: FastifyInstance) {
 
   // Login público
   app.post('/login', {
-    config: { rateLimit: { max: 10, timeWindow: '15 minutes' } },
+    config: { rateLimit: { max: 20, timeWindow: '15 minutes' } },
     handler: controller.loginHandler,
   });
 

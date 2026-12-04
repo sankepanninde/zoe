@@ -75,7 +75,7 @@ export const useAuth = create<AuthState>((set, get) => ({
       set({ loading: false });
       const status = (err as AxiosError).response?.status;
       if (status === 401) return { ok: false, reason: 'credenciales' };
-      if (status === 423) return { ok: false, reason: 'bloqueada' };
+      if (status === 423 || status === 429) return { ok: false, reason: 'bloqueada' };
       return { ok: false, reason: 'red' };
     }
   },

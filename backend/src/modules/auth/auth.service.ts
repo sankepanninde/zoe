@@ -8,9 +8,10 @@ import {
   parseDuration,
 } from '../../lib/jwt.js';
 import { env } from '../../lib/env.js';
+import { sendPasswordResetEmail } from '../../lib/email.js';
 import type { RegisterInput, LoginInput } from './auth.schemas.js';
 import crypto from 'node:crypto';
-import { Role } from '@prisma/client'; // Importamos el enum de Prisma
+import { Role } from '@prisma/client';
 
 export class AuthError extends Error {
   constructor(
@@ -33,6 +34,13 @@ interface SessionContext {
   ipAddress?: string;
 }
 
+const RESET_TTL_MS = 60 * 60 * 1000; // el enlace de recuperación vence en 1 hora
+const RESET_COOLDOWN_MS = 60 * 1000; // no se envía otro correo de recuperación antes de 1 minuto
+
+function isUniqueViolation(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as { code?: string }).code === 'P2002';
+}
+
 // ===========================================
 // REGISTRO
 // ===========================================
@@ -50,6 +58,7 @@ export async function registerChurchAndAdmin(
   };
   tokens: AuthTokens;
 }> {
+  // Un correo = una cuenta en toda la plataforma
   const existingUser = await prisma.user.findFirst({
     where: { email: input.email },
   });
@@ -66,53 +75,61 @@ export async function registerChurchAndAdmin(
 
   const passwordHash = await hashPassword(input.password);
 
-  const result = await prisma.$transaction(async (tx) => {
-    const church = await tx.church.create({
-      data: {
-        name: input.churchName,
-        slug: input.churchSlug,
-        trialEndsAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000),
-      },
+  // Si dos registros llegan al mismo tiempo, la base de datos rechaza el segundo
+  let result;
+  try {
+    result = await prisma.$transaction(async (tx) => {
+      const church = await tx.church.create({
+        data: {
+          name: input.churchName,
+          slug: input.churchSlug,
+          trialEndsAt: new Date(Date.now() + 14 * 24 * 60 * 60 * 1000),
+        },
+      });
+
+      const user = await tx.user.create({
+        data: {
+          churchId: church.id,
+          email: input.email,
+          passwordHash,
+          name: input.name,
+          phone: input.phone,
+          role: 'ADMIN',
+        },
+      });
+
+      return { church, user };
     });
+  } catch (err) {
+    if (isUniqueViolation(err)) {
+      throw new AuthError('Ese correo o identificador ya están en uso', 409, 'CONFLICT');
+    }
+    throw err;
+  }
 
-    const user = await tx.user.create({
-      data: {
-        churchId: church.id,
-        email: input.email,
-        passwordHash,
-        name: input.name,
-        phone: input.phone,
-        role: 'ADMIN',
-      },
-    });
-
-    return { church, user };
-  });
-
-  // AUTO-SEEDS
+  // Datos iniciales. Si fallan, se revierte la iglesia completa para no dejar una cuenta a medias.
   try {
     const { seedDefaultMinistries } = await import('../ministries/ministries.service.js');
     await seedDefaultMinistries(result.church.id);
-  } catch (err) {
-    console.error('[auth] Error al crear ministerios:', err);
-  }
 
-  try {
     const { seedYearSundays } = await import('../services/services.service.js');
     await seedYearSundays(result.church.id, new Date().getFullYear());
   } catch (err) {
-    console.error('[auth] Error al generar domingos:', err);
+    console.error('[auth] Error al preparar la iglesia nueva, se revierte el registro:', err);
+    await prisma.church
+      .delete({ where: { id: result.church.id } })
+      .catch((delErr) => console.error('[auth] No se pudo revertir el registro:', delErr));
+    throw new AuthError(
+      'No pudimos preparar tu iglesia. Intenta de nuevo en unos minutos.',
+      500,
+      'INTERNAL'
+    );
   }
 
   // Creamos una nueva familia de tokens
   const familyId = crypto.randomUUID();
 
-  const tokens = await createSession(
-    result.user.id,
-    result.user.role,
-    familyId,
-    ctx
-  );
+  const tokens = await createSession(result.user.id, result.user.role, familyId, ctx);
 
   return {
     user: {
@@ -342,7 +359,7 @@ export async function changeOwnPassword(
 }
 
 // ===========================================
-// RESET PASSWORD
+// RECUPERACIÓN DE CONTRASEÑA
 // ===========================================
 export async function requestPasswordReset(email: string): Promise<void> {
   const user = await prisma.user.findFirst({
@@ -350,39 +367,40 @@ export async function requestPasswordReset(email: string): Promise<void> {
     include: { church: { select: { name: true } } },
   });
 
-  if (!user) {
-    console.log(`[auth] Password reset solicitado para email inexistente: ${email}`);
-    return;
+  // No revelamos si el correo existe: no hay error ni log con el correo
+  if (!user) return;
+
+  // Cooldown por cuenta: si ya se pidió hace menos de un minuto, no se envía otro correo
+  if (user.resetTokenExpiresAt) {
+    const emitidoEn = user.resetTokenExpiresAt.getTime() - RESET_TTL_MS;
+    if (Date.now() - emitidoEn < RESET_COOLDOWN_MS) return;
   }
 
   const token = crypto.randomBytes(32).toString('hex');
-  const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
 
+  // En la base de datos solo se guarda el hash; el token en claro viaja únicamente en el correo
   await prisma.user.update({
     where: { id: user.id },
     data: {
-      resetToken: token,
-      resetTokenExpiresAt: expiresAt,
+      resetToken: hashToken(token),
+      resetTokenExpiresAt: new Date(Date.now() + RESET_TTL_MS),
     },
   });
 
-  try {
-    const { sendPasswordResetEmail } = await import('../../lib/email.js');
-    const resetUrl = `${env.FRONTEND_URL}/reset-password?token=${token}`;
-    await sendPasswordResetEmail({
-      to: user.email,
-      userName: user.name,
-      churchName: user.church.name,
-      resetUrl,
-    });
-  } catch (err) {
-    console.error('[auth] Error al enviar email de reset:', err);
-  }
+  const resetUrl = `${env.FRONTEND_URL}/reset-password?token=${token}`;
+
+  // No se espera el envío: la respuesta tarda casi lo mismo exista o no el correo
+  void sendPasswordResetEmail({
+    to: user.email,
+    userName: user.name,
+    churchName: user.church.name,
+    resetUrl,
+  }).catch((err) => console.error('[auth] Error al enviar email de reset:', err));
 }
 
 export async function resetPassword(token: string, newPassword: string): Promise<void> {
   const user = await prisma.user.findFirst({
-    where: { resetToken: token },
+    where: { resetToken: hashToken(token), active: true },
   });
 
   if (!user) {
