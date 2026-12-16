@@ -5,36 +5,14 @@ import {
   updatePositionRequirementSchema,
   bulkUpsertRequirementsSchema,
 } from './position-requirements.schemas.js';
+import { requireManager as rbacRequireManager, requireUser } from '../../lib/rbac.js';
 
-// ===========================================
-// MIDDLEWARES LOCALES
-// ===========================================
-
-function requireUser(request: FastifyRequest, reply: FastifyReply) {
-  if (!request.user) {
-    reply.status(401).send({
-      statusCode: 401,
-      error: 'Unauthorized',
-      message: 'No autenticado',
-    });
-    return null;
-  }
-  return request.user;
-}
-
-function requireAdmin(request: FastifyRequest, reply: FastifyReply) {
-  const user = requireUser(request, reply);
-  if (!user) return null;
-
-  if (user.role !== 'ADMIN' && user.role !== 'SUPER_ADMIN') {
-    reply.status(403).send({
-      statusCode: 403,
-      error: 'Forbidden',
-      message: 'Solo administradores pueden gestionar requisitos',
-    });
-    return null;
-  }
-  return user;
+function requireManager(request: FastifyRequest, reply: FastifyReply) {
+  return rbacRequireManager(
+    request,
+    reply,
+    'Solo administradores o líderes pueden gestionar requisitos'
+  );
 }
 
 // ===========================================
@@ -59,11 +37,11 @@ export async function createHandler(
   request: FastifyRequest,
   reply: FastifyReply
 ) {
-  const admin = requireAdmin(request, reply);
-  if (!admin) return;
+  const user = requireManager(request, reply);
+  if (!user) return;
 
   const input = createPositionRequirementSchema.parse(request.body);
-  const requirement = await service.createRequirement(admin.churchId, input);
+  const requirement = await service.createRequirement(user.churchId, input);
   return reply.status(201).send({ requirement });
 }
 
@@ -71,12 +49,12 @@ export async function updateHandler(
   request: FastifyRequest<{ Params: { id: string } }>,
   reply: FastifyReply
 ) {
-  const admin = requireAdmin(request, reply);
-  if (!admin) return;
+  const user = requireManager(request, reply);
+  if (!user) return;
 
   const input = updatePositionRequirementSchema.parse(request.body);
   const requirement = await service.updateRequirement(
-    admin.churchId,
+    user.churchId,
     request.params.id,
     input
   );
@@ -87,10 +65,10 @@ export async function deleteHandler(
   request: FastifyRequest<{ Params: { id: string } }>,
   reply: FastifyReply
 ) {
-  const admin = requireAdmin(request, reply);
-  if (!admin) return;
+  const user = requireManager(request, reply);
+  if (!user) return;
 
-  await service.deleteRequirement(admin.churchId, request.params.id);
+  await service.deleteRequirement(user.churchId, request.params.id);
   return reply.status(204).send();
 }
 
@@ -98,12 +76,12 @@ export async function bulkUpsertHandler(
   request: FastifyRequest,
   reply: FastifyReply
 ) {
-  const admin = requireAdmin(request, reply);
-  if (!admin) return;
+  const user = requireManager(request, reply);
+  if (!user) return;
 
   const input = bulkUpsertRequirementsSchema.parse(request.body);
   const requirements = await service.bulkUpsertRequirements(
-    admin.churchId,
+    user.churchId,
     input
   );
   return reply.send({ requirements });

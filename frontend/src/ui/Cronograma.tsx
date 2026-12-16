@@ -1,122 +1,283 @@
-import { useEffect, useMemo, useState, type CSSProperties, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import './kit.css';
 import './Cronograma.css';
 import { getApiError } from '@/lib/api';
 import {
+  DIAS_CORTOS,
+  addDays,
+  buildMonthGrid,
+  capitalize,
+  computeServiceCoverage,
+  dayOfWeekMondayFirst,
+  formatEsDate,
+  getMonthDateBounds,
+  isoDate,
+  mondayOf,
+  parseMinutes,
+  serviceDateKey,
+  shortTime,
+} from '@/lib/cronograma';
+import { listMinistries, listMyMinistries } from '@/lib/ministries.api';
+import {
   createAssignment,
-  createService,
-  createServiceType,
   deleteAssignment,
   listMyServices,
+  listRequirements,
   listServiceTypes,
   listServices,
-  seedDefaultServiceTypes,
-  updateServiceType,
-  type CreateServicePayload,
+  type PositionRequirement,
 } from '@/lib/services.api';
 import { listUsers } from '@/lib/users.api';
 import { useAuth } from '@/stores/auth.store';
-import type { Service, ServiceAssignment, User } from '@/types';
+import type { Ministry, Service, User } from '@/types';
+import { ServiceDetailPanel } from '@/components/cronograma/ServiceDetailPanel';
+import {
+  AutoAssignModal,
+  ConfigCronogramaModal,
+  ServiceFormModal,
+} from '@/components/cronograma/ServiceModals';
 
-// ---------- Fechas y horas ----------
+type VistaCronograma = 'mes' | 'semana' | 'anio';
+
 const pad = (n: number) => String(n).padStart(2, '0');
-const iso = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const addDays = (d: Date, n: number) => {
-  const x = new Date(d);
-  x.setDate(x.getDate() + n);
-  return x;
-};
-const diaSemana = (d: Date) => (d.getDay() + 6) % 7; // 0 = lunes
-const lunesDe = (f: string) => {
-  const d = new Date(f + 'T00:00');
-  return addDays(d, -diaSemana(d));
-};
-const fechaDe = (s: Service) => s.date.slice(0, 10);
-const hora = (t: string) => t.slice(0, 5);
-const aMin = (t: string) => {
-  const [h, m] = hora(t).split(':').map(Number);
-  return (h ?? 0) * 60 + (m ?? 0);
-};
-const fmt = (f: string, o: Intl.DateTimeFormatOptions) =>
-  new Date(f + 'T00:00').toLocaleDateString('es-CO', o);
-const capitalizar = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-const DIAS_CORTOS = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
-const ESTADO_TXT: Record<ServiceAssignment['status'], string> = {
-  PENDING: 'Pendiente',
-  CONFIRMED: 'Confirmado',
-  REJECTED: 'Rechazado',
-};
 
-// ---------- Componente principal ----------
 export function Cronograma() {
   const user = useAuth((s) => s.user);
   const esLider = !!user && user.role !== 'SIERVO';
-  const hoy = new Date();
+  const esAdmin = !!user && (user.role === 'ADMIN' || user.role === 'DEV');
+  const hoy = useMemo(() => new Date(), []);
+  const hoyIso = isoDate(hoy);
 
-  const [vista, setVista] = useState<'anio' | 'semana'>('anio');
+  const [vista, setVista] = useState<VistaCronograma>('mes');
   const [anio, setAnio] = useState(hoy.getFullYear());
-  const [semana, setSemana] = useState(() => lunesDe(iso(hoy)));
-  const [diaSel, setDiaSel] = useState(diaSemana(hoy));
-  const [selFecha, setSelFecha] = useState<string | null>(iso(hoy));
+  const [mes, setMes] = useState(hoy.getMonth()); // 0..11
+  const [semana, setSemana] = useState(() => mondayOf(hoyIso));
+  const [diaSel, setDiaSel] = useState(dayOfWeekMondayFirst(hoy));
+  const [selFecha, setSelFecha] = useState<string>(hoyIso);
   const [selId, setSelId] = useState<string | null>(null);
-  const [creandoEn, setCreandoEn] = useState<string | null>(null);
-  const [gestionTipos, setGestionTipos] = useState(false);
+  const [soloSinCubrir, setSoloSinCubrir] = useState(false);
 
-  const desde = vista === 'anio' ? `${anio}-01-01` : iso(semana);
-  const hasta = vista === 'anio' ? `${anio}-12-31` : iso(addDays(semana, 6));
+  // Modales
+  const [creandoEn, setCreandoEn] = useState<string | null>(null);
+  const [editandoServicio, setEditandoServicio] = useState<Service | null>(null);
+  const [configTab, setConfigTab] = useState<'puestos' | 'tipos' | 'domingos' | null>(null);
+  const [modalAutoAsignar, setModalAutoAsignar] = useState(false);
+
+  const { desde, hasta } = useMemo(() => {
+    if (vista === 'mes') {
+      const b = getMonthDateBounds(anio, mes);
+      return { desde: b.from, hasta: b.to };
+    }
+    if (vista === 'semana') {
+      return { desde: isoDate(semana), hasta: isoDate(addDays(semana, 6)) };
+    }
+    return { desde: `${anio}-01-01`, hasta: `${anio}-12-31` };
+  }, [vista, anio, mes, semana]);
 
   const servicios = useQuery({
     queryKey: ['services', esLider ? 'lider' : 'siervo', desde, hasta],
     queryFn: () => (esLider ? listServices({ from: desde, to: hasta }) : listMyServices()),
     placeholderData: keepPreviousData,
+    staleTime: 60_000,
     enabled: !!user,
   });
-    const tipos = useQuery({
+
+  const tipos = useQuery({
     queryKey: ['service-types'],
     queryFn: () => listServiceTypes(),
+    staleTime: 60_000,
     enabled: esLider,
   });
+
   const usuarios = useQuery({
     queryKey: ['users', 'active'],
     queryFn: () => listUsers(true),
+    staleTime: 60_000,
     enabled: esLider,
   });
 
-  const lista = useMemo(
-    () =>
-      (servicios.data ?? [])
-        .filter((s) => s.status !== 'CANCELLED' && fechaDe(s) >= desde && fechaDe(s) <= hasta)
-        .sort((a, b) => fechaDe(a).localeCompare(fechaDe(b)) || aMin(a.startTime) - aMin(b.startTime)),
-    [servicios.data, desde, hasta],
-  );
+  const ministerios = useQuery({
+    queryKey: ['ministries', esAdmin ? 'all' : 'mine'],
+    queryFn: async (): Promise<Ministry[]> => {
+      if (esAdmin) return listMinistries();
+      const mine = await listMyMinistries();
+      return mine.filter((m) => m.isLeader);
+    },
+    staleTime: 60_000,
+    enabled: esLider,
+  });
+
+  const requisitosQuery = useQuery({
+    queryKey: ['position-requirements'],
+    queryFn: () => listRequirements(),
+    staleTime: 60_000,
+    enabled: !!user,
+  });
+
+  const requisitos = useMemo(() => requisitosQuery.data ?? [], [requisitosQuery.data]);
+
+  const lista = useMemo(() => {
+    const base = (servicios.data ?? [])
+      .filter((s) => serviceDateKey(s) >= desde && serviceDateKey(s) <= hasta)
+      .sort(
+        (a, b) =>
+          serviceDateKey(a).localeCompare(serviceDateKey(b)) ||
+          parseMinutes(a.startTime) - parseMinutes(b.startTime),
+      );
+
+    if (!soloSinCubrir) return base;
+    return base.filter(
+      (s) => s.status !== 'CANCELLED' && !computeServiceCoverage(s, requisitos).isComplete,
+    );
+  }, [servicios.data, desde, hasta, soloSinCubrir, requisitos]);
 
   const porFecha = useMemo(() => {
     const m: Record<string, Service[]> = {};
-    for (const s of lista) (m[fechaDe(s)] ||= []).push(s);
+    for (const s of lista) (m[serviceDateKey(s)] ||= []).push(s);
     return m;
   }, [lista]);
 
-  const servicio = lista.find((s) => s.id === selId) ?? null;
+  // Selección automática del próximo servicio relevante para mantener útil el panel derecho
+  useEffect(() => {
+    if (lista.length === 0) {
+      if (selId !== null) setSelId(null);
+      return;
+    }
+    if (selId && lista.some((s) => s.id === selId)) return;
+
+    const onSelectedDay = porFecha[selFecha]?.[0];
+    if (onSelectedDay) {
+      setSelId(onSelectedDay.id);
+      return;
+    }
+    const upcoming = lista.find((s) => serviceDateKey(s) >= hoyIso) ?? lista[0];
+    setSelId(upcoming.id);
+    setSelFecha(serviceDateKey(upcoming));
+  }, [lista, porFecha, selFecha, selId, hoyIso]);
+
+  const servicioSeleccionado = useMemo(
+    () => lista.find((s) => s.id === selId) ?? null,
+    [lista, selId],
+  );
+
+  // KPIs del período visible
+  const kpis = useMemo(() => {
+    let totalServices = 0;
+    let assigned = 0;
+    let required = 0;
+    let confirmed = 0;
+    let alerts = 0;
+
+    for (const s of lista) {
+      if (s.status === 'CANCELLED') continue;
+      totalServices += 1;
+      const cov = computeServiceCoverage(s, requisitos);
+      assigned += cov.assignedCount;
+      required += cov.requiredCount;
+      confirmed += cov.confirmedCount;
+      if (!cov.isComplete || cov.rejectedCount > 0) {
+        alerts += 1;
+      }
+    }
+
+    return {
+      totalServices,
+      assigned,
+      required,
+      confirmed,
+      alerts,
+    };
+  }, [lista, requisitos]);
+
+  // Navegación
+  const navegarAnterior = () => {
+    if (vista === 'mes') {
+      const d = new Date(anio, mes - 1, 1);
+      setAnio(d.getFullYear());
+      setMes(d.getMonth());
+      setSelId(null);
+      return;
+    }
+    if (vista === 'semana') {
+      const prev = addDays(semana, -7);
+      setSemana(prev);
+      setAnio(prev.getFullYear());
+      setMes(prev.getMonth());
+      setSelId(null);
+      return;
+    }
+    setAnio((a) => a - 1);
+    setSelId(null);
+  };
+
+  const navegarSiguiente = () => {
+    if (vista === 'mes') {
+      const d = new Date(anio, mes + 1, 1);
+      setAnio(d.getFullYear());
+      setMes(d.getMonth());
+      setSelId(null);
+      return;
+    }
+    if (vista === 'semana') {
+      const next = addDays(semana, 7);
+      setSemana(next);
+      setAnio(next.getFullYear());
+      setMes(next.getMonth());
+      setSelId(null);
+      return;
+    }
+    setAnio((a) => a + 1);
+    setSelId(null);
+  };
+
+  const irAHoy = () => {
+    const now = new Date();
+    const nowIso = isoDate(now);
+    setAnio(now.getFullYear());
+    setMes(now.getMonth());
+    setSemana(mondayOf(nowIso));
+    setDiaSel(dayOfWeekMondayFirst(now));
+    setSelFecha(nowIso);
+    setSelId(null);
+  };
 
   const irASemana = (f: string) => {
-    setSemana(lunesDe(f));
-    setDiaSel(diaSemana(new Date(f + 'T00:00')));
-    setSelId(null);
+    const d = new Date(`${f}T00:00:00`);
+    setSemana(mondayOf(f));
+    setDiaSel(dayOfWeekMondayFirst(d));
+    setAnio(d.getFullYear());
+    setMes(d.getMonth());
+    setSelFecha(f);
     setVista('semana');
   };
 
-  // ---------- Mutaciones ----------
+  const irAMes = (f: string) => {
+    const d = new Date(`${f}T00:00:00`);
+    setAnio(d.getFullYear());
+    setMes(d.getMonth());
+    setSelFecha(f);
+    setVista('mes');
+  };
+
+  // Mutaciones de asignación
   const qc = useQueryClient();
-  const refrescar = () => qc.invalidateQueries({ queryKey: ['services'] });
+  const refrescar = () => {
+    void qc.invalidateQueries({ queryKey: ['services'] });
+    void qc.invalidateQueries({ queryKey: ['service-team-availability'] });
+  };
 
   const asignar = useMutation({
-    mutationFn: (v: { serviceId: string; userId: string; position: string }) =>
-      createAssignment(v.serviceId, { userId: v.userId, position: v.position }),
+    mutationFn: (v: { serviceId: string; userId: string; position: string; ministryId?: string | null }) =>
+      createAssignment(v.serviceId, {
+        userId: v.userId,
+        position: v.position,
+        ...(v.ministryId !== undefined ? { ministryId: v.ministryId } : {}),
+      }),
     onSuccess: () => {
-      toast.success('Persona asignada');
-      void refrescar();
+      toast.success('Servidor asignado al turno');
+      refrescar();
     },
     onError: (e) => toast.error(getApiError(e)),
   });
@@ -126,229 +287,528 @@ export function Cronograma() {
       deleteAssignment(v.serviceId, v.assignmentId),
     onSuccess: () => {
       toast.success('Asignación quitada');
-      void refrescar();
+      refrescar();
     },
     onError: (e) => toast.error(getApiError(e)),
   });
 
-  const titulo =
-    vista === 'anio'
-      ? `Año ${anio}`
-      : `${fmt(iso(semana), { day: 'numeric', month: 'short' })} – ${fmt(iso(addDays(semana, 6)), { day: 'numeric', month: 'short', year: 'numeric' })}`;
+  const titulo = useMemo(() => {
+    if (vista === 'mes') {
+      return capitalize(
+        new Date(anio, mes, 1).toLocaleDateString('es-CO', { month: 'long', year: 'numeric' }),
+      );
+    }
+    if (vista === 'semana') {
+      return `${formatEsDate(isoDate(semana), { day: 'numeric', month: 'short' })} – ${formatEsDate(isoDate(addDays(semana, 6)), { day: 'numeric', month: 'short', year: 'numeric' })}`;
+    }
+    return `Año ${anio}`;
+  }, [vista, anio, mes, semana]);
 
   return (
     <div className="cro-wrap">
       <header className="cro-cab">
-        <div>
-          <span className="k-label">{esLider ? 'Cronograma' : 'Mis turnos'}</span>
+        <div className="cro-cab__title">
+          <span className="k-label">
+            {esLider ? 'Cronograma · Ministerio de Sonido' : 'Mis turnos · Ministerio de Sonido'}
+          </span>
           <h1>{titulo}</h1>
         </div>
-        <div className="cro-acciones">
-          <button type="button" className="k-btn k-btn--ghost k-btn--auto" aria-label="Anterior"
-            onClick={() => (vista === 'anio' ? setAnio(anio - 1) : setSemana(addDays(semana, -7)))}>←</button>
-          <button type="button" className="k-btn k-btn--ghost k-btn--auto" aria-label="Siguiente"
-            onClick={() => (vista === 'anio' ? setAnio(anio + 1) : setSemana(addDays(semana, 7)))}>→</button>
-          {esLider && (
-            <>
-              <button type="button" className="k-btn k-btn--ghost k-btn--auto" onClick={() => setGestionTipos(true)}>
-                Tipos de servicio
-              </button>
-              <button type="button" className="k-btn k-btn--auto" onClick={() => setCreandoEn(selFecha ?? iso(hoy))}>
-                + Nuevo servicio
-              </button>
-            </>
-          )}
-        </div>
+
+        {esLider && (
+          <div className="cro-leader-btns">
+            <button
+              type="button"
+              className="k-btn k-btn--ghost k-btn--auto"
+              onClick={() => setConfigTab('puestos')}
+            >
+              Configurar
+            </button>
+            <button
+              type="button"
+              className="k-btn k-btn--ghost k-btn--auto"
+              onClick={() => setModalAutoAsignar(true)}
+            >
+              Auto-asignar mes
+            </button>
+            <button
+              type="button"
+              className="k-btn k-btn--auto"
+              onClick={() => setCreandoEn(selFecha || hoyIso)}
+            >
+              + Nuevo servicio
+            </button>
+          </div>
+        )}
       </header>
 
       <div className="cro-controles">
-        <div className="k-seg" role="group" aria-label="Vista">
-          <button type="button" aria-pressed={vista === 'anio'} onClick={() => setVista('anio')}>Año</button>
-          <button type="button" aria-pressed={vista === 'semana'} onClick={() => setVista('semana')}>Semana</button>
+        <div className="cro-controles__left">
+          <div className="k-seg" role="group" aria-label="Vista del cronograma">
+            <button type="button" aria-pressed={vista === 'mes'} onClick={() => setVista('mes')}>
+              Mes
+            </button>
+            <button
+              type="button"
+              aria-pressed={vista === 'semana'}
+              onClick={() => setVista('semana')}
+            >
+              Semana
+            </button>
+            <button type="button" aria-pressed={vista === 'anio'} onClick={() => setVista('anio')}>
+              Año
+            </button>
+          </div>
+
+          <div className="cro-nav-btns" role="group" aria-label="Navegación temporal">
+            <button
+              type="button"
+              className="k-btn k-btn--ghost k-btn--auto"
+              aria-label="Período anterior"
+              onClick={navegarAnterior}
+            >
+              ←
+            </button>
+            <button
+              type="button"
+              className="k-btn k-btn--ghost k-btn--auto"
+              onClick={irAHoy}
+            >
+              Hoy
+            </button>
+            <button
+              type="button"
+              className="k-btn k-btn--ghost k-btn--auto"
+              aria-label="Período siguiente"
+              onClick={navegarSiguiente}
+            >
+              →
+            </button>
+          </div>
         </div>
+
+        {esLider && (
+          <label className="cro-recordar">
+            <input
+              type="checkbox"
+              checked={soloSinCubrir}
+              onChange={(e) => setSoloSinCubrir(e.target.checked)}
+            />
+            <span>Mostrar solo turnos sin cobertura completa</span>
+          </label>
+        )}
       </div>
 
-      {servicios.isError && (
-        <p className="ms-err" role="alert">{getApiError(servicios.error)}</p>
-      )}
-      {servicios.isPending && <p className="k-muted" role="status">Cargando servicios…</p>}
+      {/* KPI strip del período */}
+      <section className="cro-kpis" aria-label="Resumen del período">
+        <article className="cro-kpi">
+          <span className="k-label">Servicios</span>
+          <strong className="cro-kpi__val">{kpis.totalServices}</strong>
+        </article>
+        <article className="cro-kpi">
+          <span className="k-label">Puestos cubiertos</span>
+          <strong className="cro-kpi__val">
+            {kpis.required > 0 ? `${kpis.assigned}/${kpis.required}` : kpis.assigned}
+          </strong>
+        </article>
+        <article className="cro-kpi">
+          <span className="k-label">Confirmados</span>
+          <strong className="cro-kpi__val cro-kpi__val--ok">{kpis.confirmed}</strong>
+        </article>
+        <article className="cro-kpi">
+          <span className="k-label">Por resolver</span>
+          <strong
+            className={`cro-kpi__val ${kpis.alerts > 0 ? 'cro-kpi__val--warn' : 'cro-kpi__val--ok'}`}
+          >
+            {kpis.alerts}
+          </strong>
+        </article>
+      </section>
 
-      {vista === 'anio' ? (
-        <VistaAnio
-  anio={anio}
-  porFecha={porFecha}
-  selFecha={selFecha}
-  onDia={setSelFecha}
-  onVerSemana={irASemana}
-  esLider={esLider}
-  usuarios={usuarios.data ?? []}
-  miId={user?.id ?? ''}
-  onAsignar={(serviceId, userId, position) => asignar.mutate({ serviceId, userId, position })}
-  onQuitar={(serviceId, assignmentId) => quitar.mutate({ serviceId, assignmentId })}
-  asignando={asignar.isPending}
-/>
-      ) : (
+      {servicios.isError && (
+        <p className="k-error" role="alert">
+          {getApiError(servicios.error)}
+        </p>
+      )}
+      {servicios.isPending && (
+        <p className="k-muted" role="status">
+          Cargando programación…
+        </p>
+      )}
+
+      {vista === 'mes' && (
+        <VistaMes
+          anio={anio}
+          mes={mes}
+          hoyIso={hoyIso}
+          porFecha={porFecha}
+          selFecha={selFecha}
+          servicio={servicioSeleccionado}
+          requisitos={requisitos}
+          esLider={esLider}
+          usuarios={usuarios.data ?? []}
+          ministerios={ministerios.data ?? []}
+          miId={user?.id ?? ''}
+          onSelectFecha={(f) => {
+            setSelFecha(f);
+            const dayServices = porFecha[f] ?? [];
+            if (dayServices.length > 0) setSelId(dayServices[0].id);
+          }}
+          onSelectServicio={(s) => {
+            setSelFecha(serviceDateKey(s));
+            setSelId(s.id);
+          }}
+          onCrearEn={(f) => setCreandoEn(f)}
+          onEditar={(s) => setEditandoServicio(s)}
+          onAsignar={(serviceId, userId, position, ministryId) =>
+            asignar.mutate({ serviceId, userId, position, ministryId })
+          }
+          onQuitar={(serviceId, assignmentId) => quitar.mutate({ serviceId, assignmentId })}
+          asignando={asignar.isPending || quitar.isPending}
+        />
+      )}
+
+      {vista === 'semana' && (
         <VistaSemana
           semana={semana}
           diaSel={diaSel}
           setDiaSel={setDiaSel}
           porFecha={porFecha}
-          servicio={servicio}
-          setSelId={setSelId}
+          servicio={servicioSeleccionado}
+          setSelId={(id) => setSelId(id)}
+          requisitos={requisitos}
           esLider={esLider}
           usuarios={usuarios.data ?? []}
+          ministerios={ministerios.data ?? []}
           miId={user?.id ?? ''}
-          onAsignar={(serviceId, userId, position) => asignar.mutate({ serviceId, userId, position })}
+          onAsignar={(serviceId, userId, position, ministryId) =>
+            asignar.mutate({ serviceId, userId, position, ministryId })
+          }
           onQuitar={(serviceId, assignmentId) => quitar.mutate({ serviceId, assignmentId })}
-          asignando={asignar.isPending}
+          onEditar={(s) => setEditandoServicio(s)}
+          asignando={asignar.isPending || quitar.isPending}
           onCrearEn={(f) => setCreandoEn(f)}
         />
       )}
 
+      {vista === 'anio' && (
+        <VistaAnio
+          anio={anio}
+          porFecha={porFecha}
+          selFecha={selFecha}
+          onDia={(f) => {
+            setSelFecha(f);
+            const first = porFecha[f]?.[0];
+            if (first) setSelId(first.id);
+          }}
+          onVerMes={irAMes}
+          onVerSemana={irASemana}
+          esLider={esLider}
+          usuarios={usuarios.data ?? []}
+          ministerios={ministerios.data ?? []}
+          requisitos={requisitos}
+          miId={user?.id ?? ''}
+          onAsignar={(serviceId, userId, position, ministryId) =>
+            asignar.mutate({ serviceId, userId, position, ministryId })
+          }
+          onQuitar={(serviceId, assignmentId) => quitar.mutate({ serviceId, assignmentId })}
+          onEditar={(s) => setEditandoServicio(s)}
+          asignando={asignar.isPending || quitar.isPending}
+        />
+      )}
+
       {creandoEn && (
-        <NuevoServicio
+        <ServiceFormModal
           fechaInicial={creandoEn}
           tipos={tipos.data ?? []}
           onCerrar={() => setCreandoEn(null)}
         />
       )}
-      {gestionTipos && <TiposServicio onCerrar={() => setGestionTipos(false)} />}
+
+      {editandoServicio && (
+        <ServiceFormModal
+          servicioEditar={editandoServicio}
+          tipos={tipos.data ?? []}
+          onCerrar={() => setEditandoServicio(null)}
+          onEliminado={(id) => {
+            if (selId === id) setSelId(null);
+          }}
+        />
+      )}
+
+      {configTab && (
+        <ConfigCronogramaModal
+          year={anio}
+          tipos={tipos.data ?? []}
+          initialTab={configTab}
+          onCerrar={() => setConfigTab(null)}
+        />
+      )}
+
+      {modalAutoAsignar && (
+        <AutoAssignModal
+          year={anio}
+          monthIndex={mes}
+          ministries={ministerios.data ?? []}
+          usuarios={usuarios.data ?? []}
+          onOpenConfig={(tab) => setConfigTab(tab ?? 'puestos')}
+          onCerrar={() => setModalAutoAsignar(false)}
+        />
+      )}
     </div>
   );
 }
 
+// ---------- Vista Mes (por defecto para Cronograma de Sonido) ----------
+function VistaMes(props: {
+  anio: number;
+  mes: number;
+  hoyIso: string;
+  porFecha: Record<string, Service[]>;
+  selFecha: string;
+  servicio: Service | null;
+  requisitos: PositionRequirement[];
+  esLider: boolean;
+  usuarios: User[];
+  ministerios: Ministry[];
+  miId: string;
+  onSelectFecha: (f: string) => void;
+  onSelectServicio: (s: Service) => void;
+  onCrearEn: (f: string) => void;
+  onEditar: (s: Service) => void;
+  onAsignar: (serviceId: string, userId: string, position: string, ministryId?: string | null) => void;
+  onQuitar: (serviceId: string, assignmentId: string) => void;
+  asignando: boolean;
+}) {
+  const {
+    anio,
+    mes,
+    hoyIso,
+    porFecha,
+    selFecha,
+    servicio,
+    requisitos,
+    esLider,
+    usuarios,
+    ministerios,
+    miId,
+    onSelectFecha,
+    onSelectServicio,
+    onCrearEn,
+    onEditar,
+    onAsignar,
+    onQuitar,
+    asignando,
+  } = props;
 
-// ---------- Tipos de servicio ----------
-const COLORES_TIPO = ['#4ade80', '#60a5fa', '#fbbf24', '#fb923c', '#f472b6', '#a78bfa'];
-
-function TiposServicio(props: { onCerrar: () => void }) {
-  const { onCerrar } = props;
-  const qc = useQueryClient();
-  const [nombre, setNombre] = useState('');
-  const [color, setColor] = useState(COLORES_TIPO[0]);
-  const [error, setError] = useState<string | null>(null);
-
-  const tipos = useQuery({
-    queryKey: ['service-types', 'all'],
-    queryFn: () => listServiceTypes(true),
-  });
-
-  const crear = useMutation({
-    mutationFn: () => createServiceType({ name: nombre.trim(), color }),
-    onSuccess: () => {
-      toast.success('Tipo agregado');
-      setNombre('');
-      setError(null);
-      void qc.invalidateQueries({ queryKey: ['service-types'] });
-    },
-    onError: (e) => setError(getApiError(e)),
-  });
-
-  const actualizar = useMutation({
-    mutationFn: (v: { id: string; active: boolean }) => updateServiceType(v.id, { active: v.active }),
-    onSuccess: () => {
-      void qc.invalidateQueries({ queryKey: ['service-types'] });
-    },
-    onError: (e) => toast.error(getApiError(e)),
-  });
-
-  const enviar = (e: FormEvent) => {
-    e.preventDefault();
-    if (!nombre.trim()) {
-      setError('Escribe un nombre para el tipo.');
-      return;
-    }
-    setError(null);
-    crear.mutate();
-  };
+  const cells = useMemo(() => buildMonthGrid(anio, mes), [anio, mes]);
+  const dayServices = porFecha[selFecha] ?? [];
 
   return (
-    <div role="presentation" onClick={onCerrar}
-      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, zIndex: 50 }}>
-      <div role="dialog" aria-modal="true" aria-label="Tipos de servicio" className="caja"
-        onClick={(e) => e.stopPropagation()}
-        style={{ width: 'min(440px, 100%)', maxHeight: '90vh', overflow: 'auto', display: 'grid', gap: 16 }}>
-        <h2 style={{ margin: 0, fontSize: 18 }}>Tipos de servicio</h2>
-
-        <form onSubmit={enviar} style={{ display: 'grid', gap: 12 }}>
-          <label className="k-field">
-            <span className="k-field__label">Nombre</span>
-            <input className="k-input" value={nombre} onChange={(e) => setNombre(e.target.value)} placeholder="Ej. Entre semana" maxLength={50} />
-          </label>
-
-          <div>
-            <span className="k-field__label">Color</span>
-            <div style={{ display: 'flex', gap: 10, marginTop: 8, flexWrap: 'wrap' }}>
-              {COLORES_TIPO.map((c) => (
-                <button key={c} type="button"
-                  aria-label={c} aria-pressed={color === c}
-                  onClick={() => setColor(c)}
-                  style={{
-                    width: 28, height: 28, borderRadius: 999, background: c, cursor: 'pointer',
-                    border: color === c ? '2px solid var(--fg)' : '2px solid transparent',
-                  }}
-                />
-              ))}
-            </div>
-          </div>
-
-          {error && <p className="k-error" role="alert">{error}</p>}
-
-          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-            <button type="submit" className="k-btn k-btn--auto" disabled={crear.isPending}>
-              {crear.isPending ? 'Agregando…' : 'Agregar tipo'}
-            </button>
-          </div>
-        </form>
-
-        <div style={{ borderTop: '1px solid var(--line)', paddingTop: 12, display: 'grid', gap: 10 }}>
-          {tipos.isPending && <p className="k-muted">Cargando tipos…</p>}
-          {tipos.isError && <p className="ms-err" role="alert">{getApiError(tipos.error)}</p>}
-          {tipos.data?.length === 0 && <p className="k-muted">Todavía no hay tipos.</p>}
-          {tipos.data?.map((t) => (
-            <div key={t.id} style={{ display: 'grid', gridTemplateColumns: '14px 1fr auto', alignItems: 'center', gap: 12 }}>
-              <span style={{ width: 12, height: 12, borderRadius: 999, background: t.color, display: 'inline-block' }} />
-              <div style={{ opacity: t.active ? 1 : 0.5 }}>
-                <strong style={{ textDecoration: t.active ? 'none' : 'line-through' }}>{t.name}</strong>
-              </div>
-              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-                <span className="k-muted" style={{ fontSize: 12 }}>{t.active ? 'Activo' : 'Inactivo'}</span>
-                <input
-                  type="checkbox"
-                  checked={t.active}
-                  disabled={actualizar.isPending}
-                  onChange={(e) => actualizar.mutate({ id: t.id, active: e.target.checked })}
-                  aria-label={`${t.active ? 'Desactivar' : 'Activar'} ${t.name}`}
-                />
-              </label>
-            </div>
+    <div className="cro-mes-layout">
+      <div className="cro-mes-board" role="region" aria-label="Calendario mensual">
+        <div className="cro-mes-weekdays">
+          {DIAS_CORTOS.map((d) => (
+            <span key={d}>{d}</span>
           ))}
         </div>
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-          <button type="button" className="k-btn k-btn--ghost k-btn--auto" onClick={onCerrar}>Cerrar</button>
+        <div className="cro-mes-grid">
+          {cells.map((cell) => {
+            const items = porFecha[cell.dateKey] ?? [];
+            const isSelected = cell.dateKey === selFecha;
+            const isToday = cell.dateKey === hoyIso;
+
+            return (
+              <div
+                key={cell.dateKey}
+                className={[
+                  'cro-mes-cell',
+                  !cell.inCurrentMonth && 'cro-mes-cell--out',
+                  isSelected && 'cro-mes-cell--sel',
+                  isToday && 'cro-mes-cell--hoy',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
+              >
+                <div className="cro-mes-cell__head">
+                  <button
+                    type="button"
+                    className="cro-mes-day-btn"
+                    onClick={() => onSelectFecha(cell.dateKey)}
+                    aria-label={`Ver día ${cell.dayNumber}`}
+                  >
+                    {cell.dayNumber}
+                  </button>
+
+                  {esLider && cell.inCurrentMonth && (
+                    <button
+                      type="button"
+                      className="cro-mes-add-btn"
+                      onClick={() => onCrearEn(cell.dateKey)}
+                      aria-label={`Agregar servicio el ${cell.dateKey}`}
+                      title="Agregar servicio"
+                    >
+                      +
+                    </button>
+                  )}
+                </div>
+
+                <div className="cro-mes-events">
+                  {items.map((s) => {
+                    const cov = computeServiceCoverage(s, requisitos);
+                    const active = servicio?.id === s.id;
+                    const isCancelled = s.status === 'CANCELLED';
+                    const covClass = isCancelled
+                      ? 'cro-cov--bad'
+                      : cov.rejectedCount > 0
+                        ? 'cro-cov--bad'
+                        : cov.isComplete
+                          ? 'cro-cov--ok'
+                          : 'cro-cov--warn';
+
+                    return (
+                      <button
+                        key={s.id}
+                        type="button"
+                        className={`cro-mes-evt ${active ? 'cro-mes-evt--active' : ''} ${isCancelled ? 'cro-mes-evt--cancelled' : ''}`}
+                        style={{ '--c': s.serviceType.color } as CSSProperties}
+                        aria-pressed={active}
+                        onClick={() => onSelectServicio(s)}
+                      >
+                        <span className="cro-mes-evt__top">
+                          <span className="cro-mes-evt__time">{shortTime(s.startTime)}</span>
+                          <span className={`cro-mes-evt__cov ${covClass}`}>
+                            {isCancelled
+                              ? 'Cancelado'
+                              : cov.requiredCount > 0
+                                ? `${cov.assignedCount}/${cov.requiredCount}`
+                                : cov.assignedCount}
+                          </span>
+                        </span>
+                        <span className="cro-mes-evt__title">
+                          {s.title || s.serviceType.name}
+                        </span>
+                        {s.soundCheckTime && (
+                          <span className="cro-mes-evt__sc">
+                            SC {shortTime(s.soundCheckTime)}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
         </div>
       </div>
+
+      <aside className="caja cro-panel" aria-label="Detalle del servicio">
+        {dayServices.length > 1 && (
+          <div className="cro-day-switcher">
+            <span className="k-label">
+              {capitalize(
+                formatEsDate(selFecha, { weekday: 'short', day: 'numeric', month: 'short' }),
+              )}
+              {' · '}
+              {dayServices.length} servicios
+            </span>
+            <div className="cro-day-switcher__btns">
+              {dayServices.map((s) => {
+                const active = servicio?.id === s.id;
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    className={`cro-day-tab ${active ? 'cro-day-tab--active' : ''}`}
+                    aria-pressed={active}
+                    onClick={() => onSelectServicio(s)}
+                  >
+                    <span className="cro-day-tab__time">{shortTime(s.startTime)}</span>
+                    <span className="cro-day-tab__name">{s.title || s.serviceType.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {!servicio ? (
+          <div className="cro-empty-panel">
+            <span className="k-label">
+              {capitalize(
+                formatEsDate(selFecha, { weekday: 'long', day: 'numeric', month: 'long' }),
+              )}
+            </span>
+            <p className="k-muted" style={{ margin: 0 }}>
+              {esLider
+                ? 'No hay servicios programados en este día. Selecciona un servicio del calendario o crea uno nuevo.'
+                : 'No tienes turnos programados para este día.'}
+            </p>
+            {esLider && (
+              <button
+                type="button"
+                className="k-btn k-btn--auto"
+                onClick={() => onCrearEn(selFecha)}
+              >
+                + Crear servicio este día
+              </button>
+            )}
+          </div>
+        ) : (
+          <ServiceDetailPanel
+            servicio={servicio}
+            esLider={esLider}
+            usuarios={usuarios}
+            ministerios={ministerios}
+            requisitos={requisitos}
+            miId={miId}
+            onAsignar={onAsignar}
+            onQuitar={onQuitar}
+            onEditar={onEditar}
+            asignando={asignando}
+          />
+        )}
+      </aside>
     </div>
   );
 }
 
-// ---------- Vista año ----------
-// ---------- Vista año ----------
+// ---------- Vista Año ----------
 function VistaAnio(props: {
   anio: number;
   porFecha: Record<string, Service[]>;
   selFecha: string | null;
   onDia: (f: string) => void;
+  onVerMes: (f: string) => void;
   onVerSemana: (f: string) => void;
   esLider: boolean;
   usuarios: User[];
+  ministerios: Ministry[];
+  requisitos: PositionRequirement[];
   miId: string;
-  onAsignar: (serviceId: string, userId: string, position: string) => void;
+  onAsignar: (serviceId: string, userId: string, position: string, ministryId?: string | null) => void;
   onQuitar: (serviceId: string, assignmentId: string) => void;
+  onEditar: (s: Service) => void;
   asignando: boolean;
 }) {
-  const { anio, porFecha, selFecha, onDia, onVerSemana, esLider, usuarios, miId, onAsignar, onQuitar, asignando } = props;
+  const {
+    anio,
+    porFecha,
+    selFecha,
+    onDia,
+    onVerMes,
+    onVerSemana,
+    esLider,
+    usuarios,
+    ministerios,
+    requisitos,
+    miId,
+    onAsignar,
+    onQuitar,
+    onEditar,
+    asignando,
+  } = props;
   const lista = selFecha ? porFecha[selFecha] ?? [] : [];
 
   return (
@@ -356,22 +816,31 @@ function VistaAnio(props: {
       <div className="anio">
         {Array.from({ length: 12 }, (_, m) => {
           const primero = new Date(anio, m, 1);
-          const offset = diaSemana(primero);
+          const offset = dayOfWeekMondayFirst(primero);
           const dias = new Date(anio, m + 1, 0).getDate();
           const celdas = [];
           for (let i = 0; i < offset; i++) celdas.push(<span key={`v${i}`} className="dia dia--vacio" />);
           for (let dd = 1; dd <= dias; dd++) {
-            const f = iso(new Date(anio, m, dd));
+            const f = isoDate(new Date(anio, m, dd));
             const items = porFecha[f] ?? [];
-            const colores = [...new Map(items.map((s) => [s.serviceType.color, s.serviceType.color])).values()].slice(0, 3);
-            const cls = ['dia', selFecha === f && 'dia--sel', items.length === 0 && 'dia--atenuado']
-              .filter(Boolean).join(' ');
+            const colores = [
+              ...new Map(items.map((s) => [s.serviceType.color, s.serviceType.color])).values(),
+            ].slice(0, 3);
+            const cls = [
+              'dia',
+              selFecha === f && 'dia--sel',
+              items.length === 0 && 'dia--atenuado',
+            ]
+              .filter(Boolean)
+              .join(' ');
             celdas.push(
               <button key={f} type="button" className={cls} onClick={() => onDia(f)}>
                 {dd}
                 {colores.length > 0 && (
                   <span className="dia__pts">
-                    {colores.map((c) => <i key={c} style={{ '--c': c } as CSSProperties} />)}
+                    {colores.map((c) => (
+                      <i key={c} style={{ '--c': c } as CSSProperties} />
+                    ))}
                   </span>
                 )}
               </button>,
@@ -379,9 +848,13 @@ function VistaAnio(props: {
           }
           return (
             <div key={m} className="mes">
-              <h3>{capitalizar(primero.toLocaleDateString('es-CO', { month: 'long' }))}</h3>
+              <h3>{capitalize(primero.toLocaleDateString('es-CO', { month: 'long' }))}</h3>
               <div className="mes__rejilla">
-                {['L', 'M', 'X', 'J', 'V', 'S', 'D'].map((x) => <span key={x} className="mes__dia-n">{x}</span>)}
+                {['L', 'M', 'X', 'J', 'V', 'S', 'D'].map((x) => (
+                  <span key={x} className="mes__dia-n">
+                    {x}
+                  </span>
+                ))}
                 {celdas}
               </div>
             </div>
@@ -393,26 +866,45 @@ function VistaAnio(props: {
         {!selFecha && <p className="k-muted">Toca un día para ver sus servicios.</p>}
         {selFecha && (
           <>
-            <strong>{capitalizar(fmt(selFecha, { weekday: 'long', day: 'numeric', month: 'long' }))}</strong>
+            <div className="cro-year-detail-head">
+              <strong>
+                {capitalize(formatEsDate(selFecha, { weekday: 'long', day: 'numeric', month: 'long' }))}
+              </strong>
+              <div className="cro-modal__actions">
+                <button
+                  type="button"
+                  className="k-btn k-btn--ghost k-btn--auto"
+                  onClick={() => onVerMes(selFecha)}
+                >
+                  Ver mes
+                </button>
+                <button
+                  type="button"
+                  className="k-btn k-btn--auto"
+                  onClick={() => onVerSemana(selFecha)}
+                >
+                  {esLider ? 'Ver semana' : 'Ver mi semana'}
+                </button>
+              </div>
+            </div>
+
             {lista.length === 0 && <p className="k-muted">Sin servicios este día.</p>}
             {lista.map((s) => (
-              <div key={s.id} className="caja" style={{ display: 'grid', gap: 12 }}>
-                <DetalleServicio
+              <div key={s.id} className="caja cro-year-service-box">
+                <ServiceDetailPanel
                   servicio={s}
                   esLider={esLider}
                   usuarios={usuarios}
+                  ministerios={ministerios}
+                  requisitos={requisitos}
                   miId={miId}
                   onAsignar={onAsignar}
                   onQuitar={onQuitar}
+                  onEditar={onEditar}
                   asignando={asignando}
                 />
               </div>
             ))}
-            <div className="acciones">
-              <button type="button" className="k-btn" onClick={() => onVerSemana(selFecha)}>
-                {esLider ? 'Ver esta semana' : 'Ver mi semana'}
-              </button>
-            </div>
           </>
         )}
       </div>
@@ -420,7 +912,7 @@ function VistaAnio(props: {
   );
 }
 
-// ---------- Vista semana ----------
+// ---------- Vista Semana ----------
 function VistaSemana(props: {
   semana: Date;
   diaSel: number;
@@ -428,27 +920,51 @@ function VistaSemana(props: {
   porFecha: Record<string, Service[]>;
   servicio: Service | null;
   setSelId: (id: string | null) => void;
+  requisitos: PositionRequirement[];
   esLider: boolean;
   usuarios: User[];
+  ministerios: Ministry[];
   miId: string;
-  onAsignar: (serviceId: string, userId: string, position: string) => void;
+  onAsignar: (serviceId: string, userId: string, position: string, ministryId?: string | null) => void;
   onQuitar: (serviceId: string, assignmentId: string) => void;
+  onEditar: (s: Service) => void;
   asignando: boolean;
   onCrearEn: (f: string) => void;
 }) {
-  const { semana, diaSel, setDiaSel, porFecha, servicio, setSelId, esLider, usuarios, miId, onAsignar, onQuitar, asignando, onCrearEn } = props;
+  const {
+    semana,
+    diaSel,
+    setDiaSel,
+    porFecha,
+    servicio,
+    setSelId,
+    requisitos,
+    esLider,
+    usuarios,
+    ministerios,
+    miId,
+    onAsignar,
+    onQuitar,
+    onEditar,
+    asignando,
+    onCrearEn,
+  } = props;
   const dias = Array.from({ length: 7 }, (_, i) => addDays(semana, i));
-  const hoyIso = iso(new Date());
-  const top = (t: string) => ((aMin(t) - 420) * 40) / 60;
-  const alto = (d: string, h: string) => ((aMin(h) - aMin(d)) * 40) / 60;
+  const hoyIso = isoDate(new Date());
+  const top = (t: string) => ((parseMinutes(t) - 420) * 40) / 60;
+  const alto = (d: string, h: string) => ((parseMinutes(h) - parseMinutes(d)) * 40) / 60;
 
   return (
     <div className="cro-semana">
       <div className="cro-semana__cal">
         <div className="cal-sel">
           {dias.map((d, i) => (
-            <button key={i} type="button" className={`k-btn ${i === diaSel ? '' : 'k-btn--ghost'}`}
-              style={{ width: 'auto' }} onClick={() => setDiaSel(i)}>
+            <button
+              key={i}
+              type="button"
+              className={`k-btn k-btn--auto ${i === diaSel ? '' : 'k-btn--ghost'}`}
+              onClick={() => setDiaSel(i)}
+            >
               {DIAS_CORTOS[i]} {d.getDate()}
             </button>
           ))}
@@ -457,30 +973,63 @@ function VistaSemana(props: {
         <div className="cal">
           <div className="cal__head" />
           {dias.map((d, i) => (
-            <div key={i} className={`cal__head ${iso(d) === hoyIso ? 'cal__head--hoy' : ''} ${i === diaSel ? 'cal__head--sel' : ''}`}>
-              <b>{d.getDate()}</b>{DIAS_CORTOS[i]}
+            <div
+              key={i}
+              className={`cal__head ${isoDate(d) === hoyIso ? 'cal__head--hoy' : ''} ${i === diaSel ? 'cal__head--sel' : ''}`}
+            >
+              <b>{d.getDate()}</b>
+              {DIAS_CORTOS[i]}
             </div>
           ))}
           <div className="cal__horas">
             {Array.from({ length: 16 }, (_, k) => 7 + k).map((h) => (
-              <span key={h} style={{ top: ((h * 60 - 420) * 40) / 60 }}>{pad(h)}:00</span>
+              <span key={h} style={{ top: ((h * 60 - 420) * 40) / 60 }}>
+                {pad(h)}:00
+              </span>
             ))}
           </div>
           {dias.map((d, i) => {
-            const f = iso(d);
+            const f = isoDate(d);
             return (
               <div key={i} className={`cal__col ${i === diaSel ? 'cal__col--sel' : ''}`}>
-                {(porFecha[f] ?? []).map((s) => (
-                  <button key={s.id} type="button" className="bloque"
-                    style={{ top: top(s.startTime), height: Math.max(alto(s.startTime, s.endTime), 28), '--c': s.serviceType.color } as CSSProperties}
-                    aria-pressed={servicio?.id === s.id} onClick={() => setSelId(s.id)}>
-                    <b>{s.title || s.serviceType.name}</b>
-                    <small>{hora(s.startTime)}–{hora(s.endTime)}</small>
-                  </button>
-                ))}
+                {(porFecha[f] ?? []).map((s) => {
+                  const cov = computeServiceCoverage(s, requisitos);
+                  const isCancelled = s.status === 'CANCELLED';
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      className={`bloque ${isCancelled ? 'bloque--cancelled' : ''}`}
+                      style={
+                        {
+                          top: Math.max(0, top(s.startTime)),
+                          height: Math.max(alto(s.startTime, s.endTime), 36),
+                          '--c': s.serviceType.color,
+                        } as CSSProperties
+                      }
+                      aria-pressed={servicio?.id === s.id}
+                      onClick={() => setSelId(s.id)}
+                    >
+                      <b>{s.title || s.serviceType.name}</b>
+                      <small>
+                        {shortTime(s.startTime)}–{shortTime(s.endTime)} ·{' '}
+                        {isCancelled
+                          ? 'Cancelado'
+                          : cov.requiredCount > 0
+                            ? `${cov.assignedCount}/${cov.requiredCount}`
+                            : cov.assignedCount}
+                      </small>
+                    </button>
+                  );
+                })}
                 {esLider && (porFecha[f] ?? []).length === 0 && (
-                  <button type="button" className="k-btn k-btn--ghost k-btn--auto cro-vacio"
-                    onClick={() => onCrearEn(f)}>+ Crear</button>
+                  <button
+                    type="button"
+                    className="k-btn k-btn--ghost k-btn--auto cro-vacio"
+                    onClick={() => onCrearEn(f)}
+                  >
+                    + Crear
+                  </button>
                 )}
               </div>
             );
@@ -489,214 +1038,23 @@ function VistaSemana(props: {
       </div>
 
       <aside className="caja cro-panel" aria-label="Detalle del servicio">
-        {!servicio && <p className="k-muted">Toca un bloque para ver el detalle y asignar personas.</p>}
-        {servicio && (
-          <DetalleServicio
+        {!servicio ? (
+          <p className="k-muted">Toca un bloque para ver el detalle técnico y asignar personas.</p>
+        ) : (
+          <ServiceDetailPanel
             servicio={servicio}
             esLider={esLider}
             usuarios={usuarios}
+            ministerios={ministerios}
+            requisitos={requisitos}
             miId={miId}
             onAsignar={onAsignar}
             onQuitar={onQuitar}
+            onEditar={onEditar}
             asignando={asignando}
           />
         )}
       </aside>
-    </div>
-  );
-}
-
-// ---------- Detalle de un servicio ----------
-function DetalleServicio(props: {
-  servicio: Service;
-  esLider: boolean;
-  usuarios: User[];
-  miId: string;
-  onAsignar: (serviceId: string, userId: string, position: string) => void;
-  onQuitar: (serviceId: string, assignmentId: string) => void;
-  asignando: boolean;
-}) {
-  const { servicio, esLider, usuarios, miId, onAsignar, onQuitar, asignando } = props;
-  const [userId, setUserId] = useState('');
-  const [cargo, setCargo] = useState('');
-  const ocupados = new Set(servicio.assignments.map((a) => a.userId));
-  const opciones = usuarios.filter((u) => !ocupados.has(u.id));
-
-  const agregar = (e: FormEvent) => {
-    e.preventDefault();
-    if (!userId || !cargo.trim()) return;
-    onAsignar(servicio.id, userId, cargo.trim());
-    setUserId('');
-    setCargo('');
-  };
-
-  return (
-    <>
-      <div className="cro-fila">
-        <strong>{servicio.title || servicio.serviceType.name}</strong>
-        <span className="k-muted">
-          {capitalizar(fmt(fechaDe(servicio), { weekday: 'long', day: 'numeric', month: 'short' }))} · {hora(servicio.startTime)}–{hora(servicio.endTime)}
-        </span>
-      </div>
-      {servicio.location && <span className="k-muted">{servicio.location}</span>}
-
-      <div>
-        {servicio.assignments.length === 0 && <p className="k-muted">Sin personas asignadas.</p>}
-        {servicio.assignments.map((a) => (
-          <div key={a.id} className="cro-fila">
-            <div>
-              <strong>{a.user.name}</strong>
-              <div className="k-muted">{a.position} · {ESTADO_TXT[a.status]}</div>
-            </div>
-            {esLider && (
-              <button type="button" className="k-btn k-btn--ghost k-btn--auto" disabled={asignando}
-                onClick={() => onQuitar(servicio.id, a.id)}>Quitar</button>
-            )}
-            {!esLider && a.userId === miId && <span className="k-status k-status--ok">Tú</span>}
-          </div>
-        ))}
-      </div>
-
-      {esLider && (
-        <form className="cro-fila cro-fila--final" onSubmit={agregar}>
-          <label className="k-field" style={{ minWidth: 200 }}>
-            <span className="k-field__label">Persona</span>
-            <select className="k-select" value={userId} onChange={(e) => setUserId(e.target.value)}>
-              <option value="">Elegir…</option>
-              {opciones.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
-            </select>
-          </label>
-          <label className="k-field" style={{ minWidth: 160 }}>
-            <span className="k-field__label">Cargo</span>
-            <input className="k-input" value={cargo} onChange={(e) => setCargo(e.target.value)} placeholder="Ej. Sonido" />
-          </label>
-          <button type="submit" className="k-btn k-btn--auto" disabled={asignando || !userId || !cargo.trim()}>
-            Asignar
-          </button>
-        </form>
-      )}
-    </>
-  );
-}
-
-// ---------- Crear servicio ----------
-function NuevoServicio(props: {
-  fechaInicial: string;
-  tipos: { id: string; name: string }[];
-  onCerrar: () => void;
-}) {
-  const { fechaInicial, tipos, onCerrar } = props;
-  const qc = useQueryClient();
-  const [tipoId, setTipoId] = useState(tipos[0]?.id ?? '');
-  const [fecha, setFecha] = useState(fechaInicial);
-  const [inicio, setInicio] = useState('09:00');
-  const [fin, setFin] = useState('10:30');
-  const [titulo, setTitulo] = useState('');
-  const [lugar, setLugar] = useState('');
-  const [error, setError] = useState<string | null>(null);
-
-  const crear = useMutation({
-    mutationFn: (p: CreateServicePayload) => createService(p),
-    onSuccess: () => {
-      toast.success('Servicio creado');
-      void qc.invalidateQueries({ queryKey: ['services'] });
-      onCerrar();
-    },
-    onError: (e) => setError(getApiError(e)),
-  });
-
-  const sembrar = useMutation({
-    mutationFn: () => seedDefaultServiceTypes(),
-    onSuccess: () => {
-      toast.success('Tipos de servicio cargados');
-      void qc.invalidateQueries({ queryKey: ['service-types'] });
-    },
-    onError: (e) => toast.error(getApiError(e)),
-  });
-
-  useEffect(() => {
-    if (!tipoId && tipos[0]) setTipoId(tipos[0].id);
-  }, [tipos, tipoId]);
-
-  const enviar = (e: FormEvent) => {
-    e.preventDefault();
-    if (!tipoId) {
-      setError('Elige un tipo de servicio. Si no hay ninguno, créalo primero.');
-      return;
-    }
-    if (aMin(fin) <= aMin(inicio)) {
-      setError('La hora de fin debe ser posterior a la de inicio.');
-      return;
-    }
-    setError(null);
-    crear.mutate({
-      serviceTypeId: tipoId,
-      date: fecha,
-      startTime: inicio,
-      endTime: fin,
-      title: titulo.trim() || null,
-      location: lugar.trim() || null,
-    });
-  };
-
-  return (
-    <div role="presentation" onClick={onCerrar}
-      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16, zIndex: 50 }}>
-      <form role="dialog" aria-modal="true" aria-label="Nuevo servicio" className="caja"
-        onClick={(e) => e.stopPropagation()} onSubmit={enviar}
-        style={{ width: 'min(440px, 100%)', maxHeight: '90vh', overflow: 'auto', display: 'grid', gap: 12 }}>
-        <h2 style={{ margin: 0, fontSize: 18 }}>Nuevo servicio</h2>
-
-        <label className="k-field">
-          <span className="k-field__label">Tipo</span>
-          <select className="k-select" value={tipoId} onChange={(e) => setTipoId(e.target.value)}>
-            {tipos.length === 0 && <option value="">Sin tipos de servicio</option>}
-            {tipos.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-          </select>
-        </label>
-
-        {tipos.length === 0 && (
-          <button type="button" className="k-btn k-btn--ghost k-btn--auto"
-            disabled={sembrar.isPending} onClick={() => sembrar.mutate()}>
-            {sembrar.isPending ? 'Cargando…' : 'Cargar tipos por defecto'}
-          </button>
-        )}
-
-        <label className="k-field">
-          <span className="k-field__label">Fecha</span>
-          <input className="k-input" type="date" value={fecha} onChange={(e) => setFecha(e.target.value)} />
-        </label>
-
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-          <label className="k-field">
-            <span className="k-field__label">Inicio</span>
-            <input className="k-input" type="time" value={inicio} onChange={(e) => setInicio(e.target.value)} />
-          </label>
-          <label className="k-field">
-            <span className="k-field__label">Fin</span>
-            <input className="k-input" type="time" value={fin} onChange={(e) => setFin(e.target.value)} />
-          </label>
-        </div>
-
-        <label className="k-field">
-          <span className="k-field__label">Título (opcional)</span>
-          <input className="k-input" value={titulo} onChange={(e) => setTitulo(e.target.value)} />
-        </label>
-
-        <label className="k-field">
-          <span className="k-field__label">Lugar (opcional)</span>
-          <input className="k-input" value={lugar} onChange={(e) => setLugar(e.target.value)} />
-        </label>
-
-        {error && <p className="k-error" role="alert">{error}</p>}
-
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <button type="button" className="k-btn k-btn--ghost k-btn--auto" onClick={onCerrar}>Cancelar</button>
-          <button type="submit" className="k-btn k-btn--auto" disabled={crear.isPending}>
-            {crear.isPending ? 'Guardando…' : 'Crear servicio'}
-          </button>
-        </div>
-      </form>
     </div>
   );
 }

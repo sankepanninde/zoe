@@ -1,14 +1,23 @@
 import { prisma } from '../../lib/prisma.js';
 import { sendAssignmentEmail } from '../../lib/email.js';
+import { isAdminRole } from '../../lib/rbac.js';
 import type {
   CreateAssignmentInput,
   UpdateAssignmentInput,
 } from './assignments.schemas.js';
 
+async function getLedMinistryIds(userId: string): Promise<Set<string>> {
+  const rows = await prisma.userMinistry.findMany({
+    where: { userId, isLeader: true },
+    select: { ministryId: true },
+  });
+  return new Set(rows.map((r) => r.ministryId));
+}
+
 export async function listAssignments(churchId: string, serviceId: string) {
-  // Verificar servicio
   const service = await prisma.service.findFirst({
-    where: { id: serviceId, churchId },
+    where: { id: serviceId, churchId, deletedAt: null },
+    select: { id: true },
   });
   if (!service) {
     const err = new Error('Servicio no encontrado');
@@ -17,7 +26,7 @@ export async function listAssignments(churchId: string, serviceId: string) {
   }
 
   return prisma.assignment.findMany({
-    where: { serviceId },
+    where: { serviceId, deletedAt: null },
     include: {
       user: {
         select: { id: true, name: true, email: true, position: true },
@@ -28,16 +37,17 @@ export async function listAssignments(churchId: string, serviceId: string) {
     },
     orderBy: { createdAt: 'asc' },
   });
-}   // ← ESTA LLAVE FALTABA
+}
 
 export async function createAssignment(
   churchId: string,
   serviceId: string,
-  input: CreateAssignmentInput
+  input: CreateAssignmentInput,
+  actorUserId?: string,
+  actorRole?: string
 ) {
-    // Verificar servicio (incluye la iglesia para el email)
   const service = await prisma.service.findFirst({
-    where: { id: serviceId, churchId },
+    where: { id: serviceId, churchId, deletedAt: null },
     include: {
       church: { select: { name: true } },
     },
@@ -48,9 +58,9 @@ export async function createAssignment(
     throw err;
   }
 
-  // Verificar usuario pertenece a la misma iglesia
   const targetUser = await prisma.user.findFirst({
     where: { id: input.userId, churchId, active: true },
+    select: { id: true, name: true, email: true },
   });
   if (!targetUser) {
     const err = new Error('Usuario no válido');
@@ -58,9 +68,9 @@ export async function createAssignment(
     throw err;
   }
 
-  // Verificar que no exista ya asignación
   const exists = await prisma.assignment.findFirst({
-    where: { serviceId, userId: input.userId },
+    where: { serviceId, userId: input.userId, deletedAt: null },
+    select: { id: true },
   });
   if (exists) {
     const err = new Error('El usuario ya está asignado a este servicio');
@@ -68,10 +78,29 @@ export async function createAssignment(
     throw err;
   }
 
-    // Verificar que el ministerio sea válido si viene
+  if (actorUserId && !isAdminRole(actorRole)) {
+    const ledIds = await getLedMinistryIds(actorUserId);
+    if (!input.ministryId || !ledIds.has(input.ministryId)) {
+      const err = new Error('Solo puedes asignar dentro de los ministerios que lideras');
+      (err as Error & { statusCode: number }).statusCode = 403;
+      throw err;
+    }
+
+    const belongs = await prisma.userMinistry.findFirst({
+      where: { userId: input.userId, ministryId: input.ministryId },
+      select: { id: true },
+    });
+    if (!belongs) {
+      const err = new Error('La persona seleccionada no pertenece a ese ministerio');
+      (err as Error & { statusCode: number }).statusCode = 400;
+      throw err;
+    }
+  }
+
   if (input.ministryId) {
     const ministry = await prisma.ministry.findFirst({
       where: { id: input.ministryId, churchId, active: true },
+      select: { id: true },
     });
     if (!ministry) {
       const err = new Error('Ministerio no válido');
@@ -98,7 +127,21 @@ export async function createAssignment(
     },
   });
 
-  // Enviar email de notificación (no bloquea la respuesta al cliente)
+  if (actorUserId) {
+    prisma.auditLog
+      .create({
+        data: {
+          churchId,
+          userId: actorUserId,
+          action: 'ASSIGNMENT_CREATED',
+          entity: 'Assignment',
+          entityId: assignment.id,
+          metadata: { serviceId, targetUserId: input.userId, position: input.position },
+        },
+      })
+      .catch(() => {});
+  }
+
   sendAssignmentEmail({
     to: targetUser.email,
     userName: targetUser.name,
@@ -119,11 +162,13 @@ export async function updateAssignment(
   churchId: string,
   serviceId: string,
   assignmentId: string,
-  input: UpdateAssignmentInput
+  input: UpdateAssignmentInput,
+  actorUserId?: string,
+  actorRole?: string
 ) {
-  // Verificar que el servicio es de esta iglesia
   const service = await prisma.service.findFirst({
-    where: { id: serviceId, churchId },
+    where: { id: serviceId, churchId, deletedAt: null },
+    select: { id: true },
   });
   if (!service) {
     const err = new Error('Servicio no encontrado');
@@ -132,7 +177,8 @@ export async function updateAssignment(
   }
 
   const assignment = await prisma.assignment.findFirst({
-    where: { id: assignmentId, serviceId },
+    where: { id: assignmentId, serviceId, deletedAt: null },
+    select: { id: true, ministryId: true },
   });
   if (!assignment) {
     const err = new Error('Asignación no encontrada');
@@ -140,7 +186,33 @@ export async function updateAssignment(
     throw err;
   }
 
-    return prisma.assignment.update({
+  if (actorUserId && !isAdminRole(actorRole)) {
+    const ledIds = await getLedMinistryIds(actorUserId);
+    if (!assignment.ministryId || !ledIds.has(assignment.ministryId)) {
+      const err = new Error('Solo puedes editar asignaciones de los ministerios que lideras');
+      (err as Error & { statusCode: number }).statusCode = 403;
+      throw err;
+    }
+    if (input.ministryId !== undefined && (!input.ministryId || !ledIds.has(input.ministryId))) {
+      const err = new Error('No puedes mover esta asignación fuera de tu ministerio');
+      (err as Error & { statusCode: number }).statusCode = 403;
+      throw err;
+    }
+  }
+
+  if (input.ministryId) {
+    const ministry = await prisma.ministry.findFirst({
+      where: { id: input.ministryId, churchId, active: true },
+      select: { id: true },
+    });
+    if (!ministry) {
+      const err = new Error('Ministerio no válido');
+      (err as Error & { statusCode: number }).statusCode = 400;
+      throw err;
+    }
+  }
+
+  const updated = await prisma.assignment.update({
     where: { id: assignmentId },
     data: {
       ...(input.position !== undefined && { position: input.position }),
@@ -160,15 +232,35 @@ export async function updateAssignment(
       },
     },
   });
-}  
+
+  if (actorUserId) {
+    prisma.auditLog
+      .create({
+        data: {
+          churchId,
+          userId: actorUserId,
+          action: 'ASSIGNMENT_UPDATED',
+          entity: 'Assignment',
+          entityId: assignmentId,
+          metadata: { serviceId, ...input },
+        },
+      })
+      .catch(() => {});
+  }
+
+  return updated;
+}
 
 export async function deleteAssignment(
   churchId: string,
   serviceId: string,
-  assignmentId: string
+  assignmentId: string,
+  actorUserId?: string,
+  actorRole?: string
 ) {
   const service = await prisma.service.findFirst({
-    where: { id: serviceId, churchId },
+    where: { id: serviceId, churchId, deletedAt: null },
+    select: { id: true },
   });
   if (!service) {
     const err = new Error('Servicio no encontrado');
@@ -176,5 +268,45 @@ export async function deleteAssignment(
     throw err;
   }
 
-  await prisma.assignment.delete({ where: { id: assignmentId } });
+  if (actorUserId && !isAdminRole(actorRole)) {
+    const existing = await prisma.assignment.findFirst({
+      where: { id: assignmentId, serviceId, deletedAt: null },
+      select: { id: true, ministryId: true },
+    });
+    if (!existing) {
+      const err = new Error('Asignación no encontrada');
+      (err as Error & { statusCode: number }).statusCode = 404;
+      throw err;
+    }
+    const ledIds = await getLedMinistryIds(actorUserId);
+    if (!existing.ministryId || !ledIds.has(existing.ministryId)) {
+      const err = new Error('Solo puedes quitar asignaciones de los ministerios que lideras');
+      (err as Error & { statusCode: number }).statusCode = 403;
+      throw err;
+    }
+  }
+
+  const res = await prisma.assignment.deleteMany({
+    where: { id: assignmentId, serviceId },
+  });
+  if (res.count === 0) {
+    const err = new Error('Asignación no encontrada');
+    (err as Error & { statusCode: number }).statusCode = 404;
+    throw err;
+  }
+
+  if (actorUserId) {
+    prisma.auditLog
+      .create({
+        data: {
+          churchId,
+          userId: actorUserId,
+          action: 'ASSIGNMENT_DELETED',
+          entity: 'Assignment',
+          entityId: assignmentId,
+          metadata: { serviceId },
+        },
+      })
+      .catch(() => {});
+  }
 }

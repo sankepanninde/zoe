@@ -538,3 +538,206 @@ textarea:focus-visible {
   .ms-page .mc__dots { display: flex; }
   .ms-page .mc__anio { grid-template-columns: 1fr; }
 }
+/* Lectura rápida de Próximo turno y Vista Lista */
+.ms-page .ms-next {
+  gap: 14px;
+}
+.ms-next__top {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ms-next__eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ms-rel {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--focus);
+  border: 1px solid rgba(71, 159, 250, 0.4);
+  background: rgba(71, 159, 250, 0.1);
+  border-radius: 999px;
+  padding: 2px 9px;
+}
+.ms-next__main {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.ms-next__cargo-wrap {
+  display: grid;
+  gap: 4px;
+}
+.ms-next__cargo {
+  font-size: clamp(26px, 3.6vw, 34px);
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  line-height: 1.05;
+  color: var(--fg);
+}
+.ms-next__meta {
+  font-size: 14px;
+  color: var(--mist);
+}
+.ms-next__cuando {
+  display: grid;
+  gap: 6px;
+  justify-items: end;
+  text-align: right;
+}
+.ms-next__horas {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.ms-hora {
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--elevated);
+}
+.ms-hora--sc {
+  color: var(--focus);
+  border-color: rgba(71, 159, 250, 0.35);
+}
+
+.ms-lista-wrap {
+  display: grid;
+  gap: 18px;
+}
+.ms-lista-mes {
+  display: grid;
+  gap: 10px;
+}
+.ms-lista-mes__head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.ms-lista-items {
+  display: grid;
+  gap: 10px;
+}
+.ms-turno-card {
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--card-bg);
+  transition: border-color 0.14s ease;
+}
+.ms-turno-card:hover {
+  border-color: var(--line-strong);
+}
+.ms-turno-card--past {
+  opacity: 0.55;
+}
+.ms-turno-fecha {
+  display: grid;
+  justify-items: center;
+  padding: 8px 6px;
+  border-radius: 10px;
+  background: var(--elevated);
+  border: 1px solid var(--line);
+  line-height: 1.1;
+}
+.ms-turno-fecha__dow {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+.ms-turno-fecha__num {
+  font-size: 22px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  margin: 2px 0;
+}
+.ms-turno-fecha__mes {
+  font-size: 11px;
+  color: var(--mist);
+}
+.ms-turno-info {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.ms-turno-info__top {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ms-turno-cargo {
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--fg);
+}
+.ms-turno-min {
+  font-size: 12px;
+  color: var(--mist);
+}
+.ms-turno-info__meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 13px;
+}
+.ms-turno-hora {
+  font-variant-numeric: tabular-nums;
+  color: var(--fg);
+}
+.ms-turno-sc {
+  font-size: 12px;
+  color: var(--focus);
+  font-variant-numeric: tabular-nums;
+}
+.ms-turno-acciones {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.ms-page .mc__dia--has {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+@media (max-width: 720px) {
+  .ms-next__cuando {
+    justify-items: start;
+    text-align: left;
+  }
+  .ms-next__horas {
+    justify-content: flex-start;
+  }
+  .ms-turno-card {
+    grid-template-columns: 56px minmax(0, 1fr);
+    align-items: start;
+  }
+  .ms-turno-acciones {
+    grid-column: 1 / -1;
+    justify-content: flex-start;
+    padding-top: 4px;
+    border-top: 1px solid var(--line);
+  }
+}

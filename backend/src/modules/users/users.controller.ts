@@ -7,43 +7,21 @@ import {
   updateOwnProfileSchema,
 } from './users.schemas.js';
 import { uploadAvatar, deleteAvatar } from '../../lib/cloudinary.js';
+import { requireManager as rbacRequireManager, requireUser } from '../../lib/rbac.js';
 
 // ===========================================
 // MIDDLEWARES LOCALES
 // ===========================================
 
-function requireUser(request: FastifyRequest, reply: FastifyReply) {
-  if (!request.user) {
-    reply.status(401).send({
-      statusCode: 401,
-      error: 'Unauthorized',
-      message: 'No autenticado',
-    });
-    return null;
-  }
-  return request.user;
-}
-
 /**
  * Permite ADMIN o LEADER (LEADER tendrá filtros adicionales en el service)
  */
 function requireManager(request: FastifyRequest, reply: FastifyReply) {
-  const user = requireUser(request, reply);
-  if (!user) return null;
-
-  if (
-    user.role !== 'ADMIN' &&
-    user.role !== 'SUPER_ADMIN' &&
-    user.role !== 'LEADER'
-  ) {
-    reply.status(403).send({
-      statusCode: 403,
-      error: 'Forbidden',
-      message: 'Solo administradores o líderes pueden gestionar usuarios',
-    });
-    return null;
-  }
-  return user;
+  return rbacRequireManager(
+    request,
+    reply,
+    'Solo administradores o líderes pueden gestionar usuarios'
+  );
 }
 
 // ===========================================
@@ -89,6 +67,13 @@ export async function createHandler(
 
   // Si es LEADER, solo puede asignar ministerios que lidera
   if (manager.role === 'LEADER') {
+    if (input.role === 'ADMIN') {
+      return reply.status(403).send({
+        statusCode: 403,
+        error: 'Forbidden',
+        message: 'Solo administradores pueden asignar el rol de administrador',
+      });
+    }
     const ledMinistries = await service.getLedMinistryIds(manager.id);
     const requested = input.ministries.map((m) => m.ministryId);
     const unauthorized = requested.filter((id) => !ledMinistries.includes(id));
@@ -130,16 +115,25 @@ export async function updateHandler(
   const input = updateUserSchema.parse(request.body);
 
   // Si es LEADER, validar ministerios solicitados
-  if (manager.role === 'LEADER' && input.ministries) {
-    const ledMinistries = await service.getLedMinistryIds(manager.id);
-    const requested = input.ministries.map((m) => m.ministryId);
-    const unauthorized = requested.filter((id) => !ledMinistries.includes(id));
-    if (unauthorized.length > 0) {
+  if (manager.role === 'LEADER') {
+    if (input.role === 'ADMIN') {
       return reply.status(403).send({
         statusCode: 403,
         error: 'Forbidden',
-        message: 'No puedes asignar ministerios que no lideras',
+        message: 'Solo administradores pueden asignar el rol de administrador',
       });
+    }
+    if (input.ministries) {
+      const ledMinistries = await service.getLedMinistryIds(manager.id);
+      const requested = input.ministries.map((m) => m.ministryId);
+      const unauthorized = requested.filter((id) => !ledMinistries.includes(id));
+      if (unauthorized.length > 0) {
+        return reply.status(403).send({
+          statusCode: 403,
+          error: 'Forbidden',
+          message: 'No puedes asignar ministerios que no lideras',
+        });
+      }
     }
   }
 

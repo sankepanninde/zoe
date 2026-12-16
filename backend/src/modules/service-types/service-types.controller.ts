@@ -1,39 +1,27 @@
 import type { FastifyRequest, FastifyReply } from 'fastify';
+import {
+  requireManager as rbacRequireManager,
+  requireUser as rbacRequireUser,
+} from '../../lib/rbac.js';
 import * as service from './service-types.service.js';
 import {
   createServiceTypeSchema,
   updateServiceTypeSchema,
 } from './service-types.schemas.js';
 
-const MANAGER_ROLES = ['ADMIN', 'LEADER', 'DEV'];
-
-function requireUser(request: FastifyRequest, reply: FastifyReply) {
-  if (!request.user) {
-    reply.status(401).send({ statusCode: 401, error: 'Unauthorized', message: 'No autenticado' });
-    return null;
-  }
-  return request.user;
-}
-
 function requireManager(request: FastifyRequest, reply: FastifyReply) {
-  const user = requireUser(request, reply);
-  if (!user) return null;
-  if (!MANAGER_ROLES.includes(user.role)) {
-    reply.status(403).send({
-      statusCode: 403,
-      error: 'Forbidden',
-      message: 'No tienes permisos para administrar tipos de servicio',
-    });
-    return null;
-  }
-  return user;
+  return rbacRequireManager(
+    request,
+    reply,
+    'No tienes permisos para administrar tipos de servicio'
+  );
 }
 
 export async function listHandler(
   request: FastifyRequest<{ Querystring: { includeInactive?: string } }>,
   reply: FastifyReply
 ) {
-  const user = requireUser(request, reply);
+  const user = rbacRequireUser(request, reply);
   if (!user) return;
   const includeInactive = request.query.includeInactive === 'true' && user.role !== 'SIERVO';
   const types = await service.listServiceTypes(user.churchId, includeInactive);
@@ -44,7 +32,7 @@ export async function getHandler(
   request: FastifyRequest<{ Params: { id: string } }>,
   reply: FastifyReply
 ) {
-  const user = requireUser(request, reply);
+  const user = rbacRequireUser(request, reply);
   if (!user) return;
   const type = await service.getServiceType(user.churchId, request.params.id);
   return reply.send({ serviceType: type });

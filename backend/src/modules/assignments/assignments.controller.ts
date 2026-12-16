@@ -4,14 +4,7 @@ import {
   createAssignmentSchema,
   updateAssignmentSchema,
 } from './assignments.schemas.js';
-
-function requireUser(request: FastifyRequest, reply: FastifyReply) {
-  if (!request.user) {
-    reply.status(401).send({ statusCode: 401, error: 'Unauthorized', message: 'No autenticado' });
-    return null;
-  }
-  return request.user;
-}
+import { requireManager, requireUser } from '../../lib/rbac.js';
 
 export async function listHandler(
   request: FastifyRequest<{ Params: { serviceId: string } }>,
@@ -19,6 +12,7 @@ export async function listHandler(
 ) {
   const user = requireUser(request, reply);
   if (!user) return;
+
   const assignments = await service.listAssignments(user.churchId, request.params.serviceId);
   return reply.send({ assignments });
 }
@@ -27,20 +21,16 @@ export async function createHandler(
   request: FastifyRequest<{ Params: { serviceId: string } }>,
   reply: FastifyReply
 ) {
-  const user = requireUser(request, reply);
+  const user = requireManager(request, reply, 'No tienes permiso para asignar');
   if (!user) return;
-  if (user.role !== 'ADMIN' && user.role !== 'SUPER_ADMIN' && user.role !== 'LEADER') {
-    return reply.status(403).send({
-      statusCode: 403,
-      error: 'Forbidden',
-      message: 'No tienes permiso para asignar',
-    });
-  }
+
   const input = createAssignmentSchema.parse(request.body);
   const assignment = await service.createAssignment(
     user.churchId,
     request.params.serviceId,
-    input
+    input,
+    user.id,
+    user.role
   );
   return reply.status(201).send({ assignment });
 }
@@ -51,14 +41,17 @@ export async function updateHandler(
   }>,
   reply: FastifyReply
 ) {
-  const user = requireUser(request, reply);
+  const user = requireManager(request, reply, 'No tienes permiso para editar asignaciones');
   if (!user) return;
+
   const input = updateAssignmentSchema.parse(request.body);
   const assignment = await service.updateAssignment(
     user.churchId,
     request.params.serviceId,
     request.params.assignmentId,
-    input
+    input,
+    user.id,
+    user.role
   );
   return reply.send({ assignment });
 }
@@ -69,19 +62,15 @@ export async function deleteHandler(
   }>,
   reply: FastifyReply
 ) {
-  const user = requireUser(request, reply);
+  const user = requireManager(request, reply, 'No tienes permiso para eliminar asignaciones');
   if (!user) return;
-  if (user.role !== 'ADMIN' && user.role !== 'SUPER_ADMIN' && user.role !== 'LEADER') {
-    return reply.status(403).send({
-      statusCode: 403,
-      error: 'Forbidden',
-      message: 'No tienes permiso para eliminar asignaciones',
-    });
-  }
+
   await service.deleteAssignment(
     user.churchId,
     request.params.serviceId,
-    request.params.assignmentId
+    request.params.assignmentId,
+    user.id,
+    user.role
   );
   return reply.status(204).send();
 }

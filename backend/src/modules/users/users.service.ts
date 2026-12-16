@@ -47,9 +47,15 @@ export async function canManageUser(
   churchId: string,
   targetUserId: string
 ): Promise<boolean> {
-  if (currentRole === 'ADMIN' || currentRole === 'DEV') return true;
+  const target = await prisma.user.findFirst({
+    where: { id: targetUserId, churchId },
+    select: { id: true, role: true },
+  });
+  if (!target) return false;
 
-  // Obtener ministerios que el current user lidera
+  if (currentRole === 'ADMIN' || currentRole === 'DEV') return true;
+  if (target.role === 'ADMIN' || target.role === 'DEV') return false;
+
   const ledMinistries = await prisma.userMinistry.findMany({
     where: { userId: currentUserId, isLeader: true },
     select: { ministryId: true },
@@ -57,7 +63,6 @@ export async function canManageUser(
   const ledIds = ledMinistries.map((m) => m.ministryId);
   if (ledIds.length === 0) return false;
 
-  // ¿El target comparte alguno de esos ministerios?
   const shared = await prisma.userMinistry.findFirst({
     where: {
       userId: targetUserId,

@@ -1,4 +1,14 @@
 import { prisma } from '../../lib/prisma.js';
+import {
+  evaluateCandidateAvailability,
+  getDateKeyInTimeZone,
+  getShiftForStartTime,
+  positionMatches,
+  rankCandidatesForSlot,
+  toUtcDateKey,
+  type AvailabilityBlockRule,
+  type ServiceTimeSlot,
+} from './scheduling.logic.js';
 import type {
   CreateServiceInput,
   UpdateServiceInput,
@@ -8,9 +18,10 @@ import type {
 export async function listServices(churchId: string, query: ListServicesQuery) {
   const where: {
     churchId: string;
+    deletedAt: null;
     serviceTypeId?: string;
     date?: { gte?: Date; lte?: Date };
-  } = { churchId };
+  } = { churchId, deletedAt: null };
 
   if (query.serviceTypeId) where.serviceTypeId = query.serviceTypeId;
   if (query.from || query.to) {
@@ -22,11 +33,12 @@ export async function listServices(churchId: string, query: ListServicesQuery) {
   return prisma.service.findMany({
     where,
     orderBy: [{ date: 'asc' }, { startTime: 'asc' }],
-        include: {
+    include: {
       serviceType: {
         select: { id: true, name: true, color: true, icon: true },
       },
       assignments: {
+        where: { deletedAt: null },
         include: {
           user: {
             select: { id: true, name: true, email: true, position: true, avatarUrl: true },
@@ -36,16 +48,17 @@ export async function listServices(churchId: string, query: ListServicesQuery) {
           },
         },
       },
-    },   // ← ESTA LLAVE FALTABA
+    },
   });
 }
 
 export async function getService(churchId: string, id: string) {
   const service = await prisma.service.findFirst({
-    where: { id, churchId },
+    where: { id, churchId, deletedAt: null },
     include: {
       serviceType: true,
       assignments: {
+        where: { deletedAt: null },
         include: {
           user: {
             select: { id: true, name: true, email: true, position: true, avatarUrl: true },
@@ -80,7 +93,7 @@ export async function createService(churchId: string, input: CreateServiceInput)
       churchId,
       serviceTypeId: input.serviceTypeId,
       title: input.title ?? null,
-      date: new Date(`${input.date}T00:00:00.000Z`),
+      date: new Date(`${input.date}T12:00:00.000Z`),
       startTime: input.startTime,
       endTime: input.endTime,
       location: input.location ?? null,
@@ -90,6 +103,7 @@ export async function createService(churchId: string, input: CreateServiceInput)
       patchName: input.patchName ?? null,
       inputListCount: input.inputListCount ?? null,
       setlistUrl: input.setlistUrl ?? null,
+      status: 'CONFIRMED' as const,
     },
     include: {
       serviceType: {
@@ -138,6 +152,7 @@ export async function updateService(
         select: { id: true, name: true, color: true, icon: true },
       },
       assignments: {
+        where: { deletedAt: null },
         include: {
           user: {
             select: { id: true, name: true, email: true, position: true, avatarUrl: true },
@@ -153,8 +168,10 @@ export async function updateService(
 
 export async function deleteService(churchId: string, id: string) {
   await getService(churchId, id);
-  // onDelete: Cascade en Assignment se encarga de borrar las asignaciones
-  await prisma.service.delete({ where: { id } });
+  await prisma.service.update({
+    where: { id },
+    data: { deletedAt: new Date() },
+  });
 }
 
 export async function updateServiceStatus(
@@ -172,15 +189,18 @@ export async function listMyServices(churchId: string, userId: string) {
   return prisma.service.findMany({
     where: {
       churchId,
+      deletedAt: null,
+      status: { not: 'CANCELLED' },
       assignments: {
-        some: { userId },
+        some: { userId, deletedAt: null },
       },
     },
-        include: {
+    include: {
       serviceType: {
         select: { id: true, name: true, color: true, icon: true },
       },
       assignments: {
+        where: { deletedAt: null },
         include: {
           user: {
             select: { id: true, name: true, email: true, position: true, avatarUrl: true },
@@ -190,8 +210,121 @@ export async function listMyServices(churchId: string, userId: string) {
           },
         },
       },
-    },   // ← ESTA LLAVE FALTABA
+    },
     orderBy: [{ date: 'asc' }, { startTime: 'asc' }],
+  });
+}
+
+// ===========================================
+// DISPONIBILIDAD DEL EQUIPO PARA UN SERVICIO
+// ===========================================
+export async function getServiceTeamAvailability(churchId: string, serviceId: string) {
+  const svc = await prisma.service.findFirst({
+    where: { id: serviceId, churchId, deletedAt: null },
+    select: { id: true, date: true, startTime: true, endTime: true },
+  });
+  if (!svc) {
+    const err = new Error('Servicio no encontrado');
+    (err as Error & { statusCode: number }).statusCode = 404;
+    throw err;
+  }
+
+  const dateKey = toUtcDateKey(svc.date);
+  const dayStart = new Date(`${dateKey}T00:00:00.000Z`);
+  const dayEnd = new Date(`${dateKey}T23:59:59.999Z`);
+  const slot: ServiceTimeSlot = {
+    id: svc.id,
+    dateKey,
+    startTime: svc.startTime,
+    endTime: svc.endTime,
+  };
+
+  const [users, dayOffs, serviceOffs, blocks, sameDayServices] = await Promise.all([
+    prisma.user.findMany({
+      where: { churchId, active: true },
+      select: { id: true },
+    }),
+    prisma.availability.findMany({
+      where: { user: { churchId }, date: { gte: dayStart, lte: dayEnd }, available: false },
+      select: { userId: true, date: true },
+    }),
+    prisma.availabilityService.findMany({
+      where: { serviceId: svc.id, estado: 'NO_DISPONIBLE' },
+      select: { userId: true },
+    }),
+    prisma.availabilityBlock.findMany({
+      where: { user: { churchId } },
+      select: { userId: true, desde: true, hasta: true, repite: true, motivo: true },
+    }),
+    prisma.service.findMany({
+      where: {
+        churchId,
+        deletedAt: null,
+        status: { not: 'CANCELLED' },
+        date: { gte: dayStart, lte: dayEnd },
+      },
+      select: {
+        id: true,
+        date: true,
+        startTime: true,
+        endTime: true,
+        assignments: {
+          where: { deletedAt: null },
+          select: { userId: true },
+        },
+      },
+    }),
+  ]);
+
+  const alreadyAssignedInService = new Set<string>();
+  const userSlotsByDate = new Map<string, ServiceTimeSlot[]>();
+
+  for (const daySvc of sameDayServices) {
+    const daySvcSlot: ServiceTimeSlot = {
+      id: daySvc.id,
+      dateKey: toUtcDateKey(daySvc.date),
+      startTime: daySvc.startTime,
+      endTime: daySvc.endTime,
+    };
+    for (const a of daySvc.assignments) {
+      if (daySvc.id === svc.id) {
+        alreadyAssignedInService.add(a.userId);
+      }
+      const key = `${a.userId}|${daySvcSlot.dateKey}`;
+      const existing = userSlotsByDate.get(key) ?? [];
+      existing.push(daySvcSlot);
+      userSlotsByDate.set(key, existing);
+    }
+  }
+
+  const unavailableDayKeys = new Set(
+    dayOffs.map((d) => `${d.userId}|${toUtcDateKey(d.date)}`)
+  );
+  const unavailableServiceKeys = new Set(
+    serviceOffs.map((s) => `${s.userId}|${svc.id}`)
+  );
+  const blocksByUser = new Map<string, AvailabilityBlockRule[]>();
+  for (const b of blocks) {
+    const list = blocksByUser.get(b.userId) ?? [];
+    list.push({
+      userId: b.userId,
+      desde: b.desde,
+      hasta: b.hasta,
+      repite: b.repite,
+      motivo: b.motivo,
+    });
+    blocksByUser.set(b.userId, list);
+  }
+
+  return users.map((u) => {
+    const res = evaluateCandidateAvailability(u.id, slot, {
+      alreadyAssignedInService,
+      unavailableDayKeys,
+      unavailableServiceKeys,
+      blocksByUser,
+      userSlotsByDate,
+    });
+    return { userId: u.id, ...res };
   });
 }
 // ===========================================
@@ -204,9 +337,8 @@ const SUNDAY_SLOTS = [
 ];
 
 export async function seedYearSundays(churchId: string, year: number) {
-  // 1. Buscar (o crear) el tipo de servicio "Culto Dominical"
   let dominicalType = await prisma.serviceType.findFirst({
-    where: { churchId, name: 'Culto Dominical' },
+    where: { churchId, name: 'Culto Dominical', active: true },
   });
 
   if (!dominicalType) {
@@ -222,7 +354,12 @@ export async function seedYearSundays(churchId: string, year: number) {
     });
   }
 
-  // 2. Calcular todos los domingos del año
+  const church = await prisma.church.findUnique({
+    where: { id: churchId },
+    select: { timezone: true },
+  });
+  const timeZone = church?.timezone || 'America/Bogota';
+
   const sundays: Date[] = [];
   const d = new Date(Date.UTC(year, 0, 1));
   while (d.getUTCDay() !== 0) d.setUTCDate(d.getUTCDate() + 1);
@@ -232,36 +369,51 @@ export async function seedYearSundays(churchId: string, year: number) {
     d.setUTCDate(d.getUTCDate() + 7);
   }
 
-  // 3. Ver cuáles ya existen (idempotente)
+  // Revisar TODOS los servicios activos del año (no solo isGenerated: true)
   const existing = await prisma.service.findMany({
     where: {
       churchId,
-      isGenerated: true,
+      deletedAt: null,
       date: {
-        gte: new Date(Date.UTC(year, 0, 1)),
-        lt: new Date(Date.UTC(year + 1, 0, 1)),
+        gte: new Date(Date.UTC(year - 1, 11, 31)),
+        lt: new Date(Date.UTC(year + 1, 0, 2)),
       },
     },
-    select: { date: true, startTime: true },
+    select: { date: true, startTime: true, title: true },
   });
 
-  const existingKeys = new Set(
-    existing.map((s) => `${s.date.toISOString().slice(0, 10)}|${s.startTime}`)
-  );
+  const existingKeys = new Set<string>();
+  const existingTitleKeys = new Set<string>();
 
-  // 4. Crear los que falten
+  for (const s of existing) {
+    const start = s.startTime.slice(0, 5);
+    const utcKey = s.date.toISOString().slice(0, 10);
+    const tzKey = getDateKeyInTimeZone(s.date, timeZone);
+
+    for (const dk of [utcKey, tzKey]) {
+      existingKeys.add(`${dk}|${start}`);
+      if (s.title) {
+        existingTitleKeys.add(`${dk}|title:${s.title.trim().toLowerCase()}`);
+      }
+    }
+  }
+
   const toCreate = sundays.flatMap((sunday) => {
     const dateKey = sunday.toISOString().slice(0, 10);
     return SUNDAY_SLOTS
-      .filter((slot) => !existingKeys.has(`${dateKey}|${slot.startTime}`))
+      .filter(
+        (slot) =>
+          !existingKeys.has(`${dateKey}|${slot.startTime}`) &&
+          !existingTitleKeys.has(`${dateKey}|title:${slot.title.toLowerCase()}`)
+      )
       .map((slot) => ({
         churchId,
         serviceTypeId: dominicalType!.id,
         title: slot.title,
-        date: new Date(`${dateKey}T00:00:00.000Z`),
+        date: new Date(`${dateKey}T12:00:00.000Z`),
         startTime: slot.startTime,
         endTime: slot.endTime,
-        status: 'PENDING' as const,
+        status: 'CONFIRMED' as const,
         isGenerated: true,
       }));
   });
@@ -288,6 +440,7 @@ interface AssignmentProposal {
   userName: string;
   ministryId: string;
   ministryName: string;
+  fallback?: boolean;
 }
 
 interface UnassignedSlot {
@@ -306,6 +459,7 @@ interface ServiceProposal {
   assignments: AssignmentProposal[];
   unassigned: UnassignedSlot[];
   existingAssignments: number;
+  note?: string;
 }
 
 interface AutoAssignResult {
@@ -321,57 +475,288 @@ interface AutoAssignResult {
   };
 }
 
-// Helper: determina el turno según startTime
-function getShift(startTime: string): 'MORNING' | 'AFTERNOON' {
-  const hour = parseInt(startTime.split(':')[0] ?? '0', 10);
-  return hour < 14 ? 'MORNING' : 'AFTERNOON';
-}
-
-// Helper: normaliza strings de posición para matching
-function normalizePosition(p: string): string {
-  return p
-    .toLowerCase()
-    .split('(')[0]!
-    .trim()
-    .replace(/\s+/g, ' ');
-}
-
-// Helper: verifica si dos posiciones hacen match
-function positionMatches(required: string, userPosition: string | null): boolean {
-  if (!userPosition) return false;
-  const req = normalizePosition(required);
-  const user = normalizePosition(userPosition);
-  return user === req || user.includes(req) || req.includes(user);
-}
-
 export async function autoAssignMonth(
   churchId: string,
   year: number,
   month: number,
-  dryRun = true
+  dryRun = true,
+  ministryId?: string,
+  actorUserId?: string,
+  actorRole?: string,
+  options?: {
+    allowAnyMember?: boolean;
+    customAssignments?: Array<{
+      serviceId: string;
+      userId: string;
+      position: string;
+      ministryId?: string | null;
+    }>;
+  }
 ): Promise<AutoAssignResult> {
-  // 1. Rango del mes
+  const allowAnyMember = options?.allowAnyMember ?? true;
+  let effectiveMinistryId = ministryId;
+  let ledMinistrySet = new Set<string>();
+
+  if (actorUserId && actorRole === 'LEADER') {
+    const led = await prisma.userMinistry.findMany({
+      where: { userId: actorUserId, isLeader: true },
+      include: { ministry: { select: { id: true, name: true, active: true } } },
+    });
+    const activeLed = led.filter((m) => m.ministry.active);
+    if (activeLed.length === 0) {
+      const err = new Error('No lideras ningún ministerio activo');
+      (err as Error & { statusCode: number }).statusCode = 403;
+      throw err;
+    }
+    ledMinistrySet = new Set(activeLed.map((m) => m.ministryId));
+    if (effectiveMinistryId) {
+      if (!ledMinistrySet.has(effectiveMinistryId)) {
+        const err = new Error('Solo puedes auto-asignar en los ministerios que lideras');
+        (err as Error & { statusCode: number }).statusCode = 403;
+        throw err;
+      }
+    } else {
+      const sonidoLed = activeLed.find((m) => m.ministry.name.toLowerCase() === 'sonido');
+      effectiveMinistryId = (sonidoLed ?? activeLed[0]!).ministryId;
+    }
+  }
+
+  if (!dryRun && options?.customAssignments) {
+    const requested = options.customAssignments;
+    if (requested.length === 0) {
+      return {
+        year,
+        month,
+        dryRun: false,
+        preview: [],
+        summary: {
+          servicesProcessed: 0,
+          assignmentsCreated: 0,
+          positionsSkipped: 0,
+          positionsUnassigned: 0,
+        },
+      };
+    }
+
+    const reqServiceIds = [...new Set(requested.map((r) => r.serviceId))];
+    const reqUserIds = [...new Set(requested.map((r) => r.userId))];
+
+    const [validServices, validUsers, existingInServices] = await Promise.all([
+      prisma.service.findMany({
+        where: { id: { in: reqServiceIds }, churchId, deletedAt: null },
+        select: { id: true },
+      }),
+      prisma.user.findMany({
+        where: { id: { in: reqUserIds }, churchId, active: true },
+        select: {
+          id: true,
+          ministries: { select: { ministryId: true } },
+        },
+      }),
+      prisma.assignment.findMany({
+        where: { serviceId: { in: reqServiceIds }, deletedAt: null },
+        select: { serviceId: true, userId: true },
+      }),
+    ]);
+
+    const validServiceSet = new Set(validServices.map((s) => s.id));
+    const userMinistryMap = new Map(
+      validUsers.map((u) => [u.id, new Set(u.ministries.map((m) => m.ministryId))])
+    );
+    const existingPairSet = new Set(
+      existingInServices.map((e) => `${e.serviceId}|${e.userId}`)
+    );
+
+    const seenBatchPairs = new Set<string>();
+    const rowsToCreate: Array<{
+      serviceId: string;
+      userId: string;
+      position: string;
+      ministryId: string | null;
+      status: 'PENDING';
+    }> = [];
+
+    for (const item of requested) {
+      if (!validServiceSet.has(item.serviceId)) continue;
+      const memberMinistries = userMinistryMap.get(item.userId);
+      if (!memberMinistries) continue;
+
+      const resolvedMinistryId = item.ministryId ?? effectiveMinistryId ?? null;
+      if (actorRole === 'LEADER') {
+        if (!resolvedMinistryId || !ledMinistrySet.has(resolvedMinistryId)) {
+          const err = new Error('Solo puedes asignar dentro de los ministerios que lideras');
+          (err as Error & { statusCode: number }).statusCode = 403;
+          throw err;
+        }
+        if (!memberMinistries.has(resolvedMinistryId)) {
+          const err = new Error('Una persona seleccionada no pertenece a tu ministerio');
+          (err as Error & { statusCode: number }).statusCode = 400;
+          throw err;
+        }
+      }
+
+      const pair = `${item.serviceId}|${item.userId}`;
+      if (existingPairSet.has(pair) || seenBatchPairs.has(pair)) continue;
+      seenBatchPairs.add(pair);
+
+      rowsToCreate.push({
+        serviceId: item.serviceId,
+        userId: item.userId,
+        position: item.position.trim(),
+        ministryId: resolvedMinistryId,
+        status: 'PENDING' as const,
+      });
+    }
+
+    if (rowsToCreate.length > 0) {
+      await prisma.$transaction(async (tx) => {
+        await tx.assignment.createMany({
+          data: rowsToCreate,
+          skipDuplicates: true,
+        });
+        if (actorUserId) {
+          await tx.auditLog.create({
+            data: {
+              churchId,
+              userId: actorUserId,
+              action: 'AUTO_ASSIGN_APPLIED',
+              entity: 'Service',
+              metadata: {
+                year,
+                month,
+                ministryId: effectiveMinistryId ?? null,
+                createdCount: rowsToCreate.length,
+                editedInPreview: true,
+              },
+            },
+          });
+        }
+      });
+    }
+
+    return {
+      year,
+      month,
+      dryRun: false,
+      preview: [],
+      summary: {
+        servicesProcessed: reqServiceIds.length,
+        assignmentsCreated: rowsToCreate.length,
+        positionsSkipped: 0,
+        positionsUnassigned: 0,
+      },
+    };
+  }
+
   const monthStart = new Date(Date.UTC(year, month, 1));
   const monthEnd = new Date(Date.UTC(year, month + 1, 0, 23, 59, 59));
 
-  // 2. Servicios del mes
-  const services = await prisma.service.findMany({
-    where: {
-      churchId,
-      date: { gte: monthStart, lte: monthEnd },
-      status: { not: 'CANCELLED' },
-    },
-    include: {
-      serviceType: { select: { id: true, name: true } },
-      assignments: {
-        include: {
-          user: { select: { id: true, name: true } },
-          ministry: { select: { id: true, name: true } },
+  const [
+    church,
+    services,
+    requirements,
+    users,
+    existingMonthAssignments,
+    historicalCounts,
+    availabilities,
+    availabilityServices,
+    availabilityBlocks,
+    targetMinistry,
+  ] = await Promise.all([
+    prisma.church.findUnique({
+      where: { id: churchId },
+      select: { timezone: true },
+    }),
+    prisma.service.findMany({
+      where: {
+        churchId,
+        deletedAt: null,
+        date: { gte: monthStart, lte: monthEnd },
+        status: { not: 'CANCELLED' },
+      },
+      include: {
+        serviceType: { select: { id: true, name: true } },
+        assignments: {
+          where: { deletedAt: null },
+          include: {
+            user: { select: { id: true, name: true } },
+            ministry: { select: { id: true, name: true } },
+          },
         },
       },
-    },
-    orderBy: [{ date: 'asc' }, { startTime: 'asc' }],
-  });
+      orderBy: [{ date: 'asc' }, { startTime: 'asc' }],
+    }),
+    prisma.positionRequirement.findMany({
+      where: { churchId },
+    }),
+    prisma.user.findMany({
+      where: { churchId, active: true },
+      select: {
+        id: true,
+        name: true,
+        ministries: {
+          select: {
+            ministryId: true,
+            isLeader: true,
+            position: true,
+            ministry: { select: { id: true, name: true } },
+          },
+        },
+      },
+    }),
+    prisma.assignment.findMany({
+      where: {
+        deletedAt: null,
+        service: {
+          churchId,
+          deletedAt: null,
+          date: { gte: monthStart, lte: monthEnd },
+        },
+      },
+      select: {
+        userId: true,
+        serviceId: true,
+        service: { select: { date: true, startTime: true, endTime: true } },
+      },
+    }),
+    prisma.assignment.groupBy({
+      by: ['userId'],
+      where: { deletedAt: null, user: { churchId } },
+      _count: { userId: true },
+    }),
+    prisma.availability.findMany({
+      where: {
+        user: { churchId },
+        date: { gte: monthStart, lte: monthEnd },
+        available: false,
+      },
+      select: { userId: true, date: true },
+    }),
+    prisma.availabilityService.findMany({
+      where: {
+        estado: 'NO_DISPONIBLE',
+        service: {
+          churchId,
+          deletedAt: null,
+          date: { gte: monthStart, lte: monthEnd },
+        },
+      },
+      select: { userId: true, serviceId: true },
+    }),
+    prisma.availabilityBlock.findMany({
+      where: { user: { churchId } },
+      select: { userId: true, desde: true, hasta: true, repite: true, motivo: true },
+    }),
+    effectiveMinistryId
+      ? prisma.ministry.findFirst({
+          where: { id: effectiveMinistryId, churchId, active: true },
+          select: { id: true, name: true },
+        })
+      : prisma.ministry.findFirst({
+          where: { churchId, name: 'Sonido', active: true },
+          select: { id: true, name: true },
+        }),
+  ]);
 
   if (services.length === 0) {
     return {
@@ -388,10 +773,7 @@ export async function autoAssignMonth(
     };
   }
 
-  // 3. Requisitos por serviceType + shift
-  const requirements = await prisma.positionRequirement.findMany({
-    where: { churchId },
-  });
+  const timeZone = church?.timezone || 'America/Bogota';
 
   const requirementsMap = new Map<string, { position: string; count: number }[]>();
   for (const req of requirements) {
@@ -400,91 +782,73 @@ export async function autoAssignMonth(
     requirementsMap.get(key)!.push({ position: req.position, count: req.count });
   }
 
-  // 4. Técnicos con sus ministerios y posiciones
-  const users = await prisma.user.findMany({
-    where: { churchId, active: true },
-    select: {
-      id: true,
-      name: true,
-      ministries: {
-        select: {
-          ministryId: true,
-          isLeader: true,
-          position: true,
-          ministry: { select: { id: true, name: true } },
-        },
-      },
-    },
-  });
-
-  // 5. Asignaciones del mes (para saber rotación)
-  const existingMonthAssignments = await prisma.assignment.findMany({
-    where: {
-      service: {
-        churchId,
-        date: { gte: monthStart, lte: monthEnd },
-      },
-    },
-    select: { userId: true },
-  });
-
   const monthlyCount = new Map<string, number>();
+  const userSlotsByDate = new Map<string, ServiceTimeSlot[]>();
+
   for (const a of existingMonthAssignments) {
     monthlyCount.set(a.userId, (monthlyCount.get(a.userId) ?? 0) + 1);
+    if (a.service) {
+      const dk = getDateKeyInTimeZone(a.service.date, timeZone);
+      const list = userSlotsByDate.get(`${a.userId}|${dk}`) ?? [];
+      list.push({
+        id: a.serviceId,
+        dateKey: dk,
+        startTime: a.service.startTime,
+        endTime: a.service.endTime,
+      });
+      userSlotsByDate.set(`${a.userId}|${dk}`, list);
+    }
   }
 
-  // 6. Asignaciones históricas totales (para desempate)
-  const historicalCounts = await prisma.assignment.groupBy({
-    by: ['userId'],
-    where: { user: { churchId } },
-    _count: { userId: true },
-  });
   const historicalMap = new Map(
     historicalCounts.map((h) => [h.userId, h._count.userId])
   );
-    // 6.b Disponibilidad del mes (días marcados como NO disponibles)
-  const availabilities = await prisma.availability.findMany({
-    where: {
-      user: { churchId },
-      date: { gte: monthStart, lte: monthEnd },
-      available: false,
-    },
-    select: { userId: true, date: true },
-  });
-  const unavailableMap = new Map<string, boolean>();
-  for (const a of availabilities) {
-    const dayKey = a.date.toISOString().slice(0, 10);
-    unavailableMap.set(`${a.userId}|${dayKey}`, true);
+
+  const unavailableDayKeys = new Set(
+    availabilities.map((a) => `${a.userId}|${toUtcDateKey(a.date)}`)
+  );
+  const unavailableServiceKeys = new Set(
+    availabilityServices.map((s) => `${s.userId}|${s.serviceId}`)
+  );
+  const blocksByUser = new Map<string, AvailabilityBlockRule[]>();
+  for (const b of availabilityBlocks) {
+    const list = blocksByUser.get(b.userId) ?? [];
+    list.push({
+      userId: b.userId,
+      desde: b.desde,
+      hasta: b.hasta,
+      repite: b.repite,
+      motivo: b.motivo,
+    });
+    blocksByUser.set(b.userId, list);
   }
 
-  // 7. Detectar ministerio de sonido u otro (aquí elegimos el ministerio por defecto)
-  const defaultMinistry = await prisma.ministry.findFirst({
-    where: { churchId, name: 'Sonido', active: true },
-    select: { id: true, name: true },
-  });
-
-  // 8. Simulación
   const preview: ServiceProposal[] = [];
   let totalCreated = 0;
   let totalSkipped = 0;
   let totalUnassigned = 0;
 
-  // Copia mutable de los contadores (para ir sumando asignaciones en el mismo run)
   const mutableMonthly = new Map(monthlyCount);
 
   for (const service of services) {
-    const shift = getShift(service.startTime);
-    const reqsForService = requirementsMap.get(`${service.serviceTypeId}|${shift}`) ?? [];
+    const dateKey = getDateKeyInTimeZone(service.date, timeZone);
+    const shift = getShiftForStartTime(service.startTime);
+    const shiftReqs = requirementsMap.get(`${service.serviceTypeId}|${shift}`);
+    const reqsForService =
+      shiftReqs && shiftReqs.length > 0
+        ? shiftReqs
+        : shift === 'AFTERNOON'
+          ? (requirementsMap.get(`${service.serviceTypeId}|MORNING`) ?? [])
+          : [];
 
     const assignments: AssignmentProposal[] = [];
     const unassigned: UnassignedSlot[] = [];
-    let existingCount = service.assignments.length;
+    const existingCount = service.assignments.length;
 
-    // Si no hay requisitos para este tipo/turno → skip silencioso
     if (reqsForService.length === 0) {
       preview.push({
         serviceId: service.id,
-        date: service.date.toISOString().slice(0, 10),
+        date: dateKey,
         startTime: service.startTime,
         endTime: service.endTime,
         title: service.title,
@@ -493,24 +857,22 @@ export async function autoAssignMonth(
         assignments: [],
         unassigned: [],
         existingAssignments: existingCount,
+        note: `Sin puestos configurados para "${service.serviceType.name}"`,
       });
       continue;
     }
 
-    // Set de usuarios ya asignados a este servicio (para no duplicar)
     const alreadyAssignedUserIds = new Set(
       service.assignments.map((a) => a.userId)
     );
+    const serviceSlot: ServiceTimeSlot = {
+      id: service.id,
+      dateKey,
+      startTime: service.startTime,
+      endTime: service.endTime,
+    };
 
-    // Set de posiciones ya cubiertas
-    const coveredPositions = new Set(
-      service.assignments.map((a) => normalizePosition(a.position))
-    );
-
-    // Para cada requisito
     for (const req of reqsForService) {
-      // Cuántos slots ya están cubiertos de esta posición
-      const normalizedReq = normalizePosition(req.position);
       const alreadyCovered = service.assignments.filter((a) =>
         positionMatches(req.position, a.position)
       ).length;
@@ -522,75 +884,132 @@ export async function autoAssignMonth(
         continue;
       }
 
-      // Encontrar candidatos para esta posición
       for (let slot = 0; slot < slotsNeeded; slot++) {
-        const candidates = users
-          .filter((u) => {
-            // No está ya en este servicio
-            if (alreadyAssignedUserIds.has(u.id)) return false;
+        const candidates = rankCandidatesForSlot(users, {
+          service: serviceSlot,
+          requiredPosition: req.position,
+          targetMinistryId: targetMinistry?.id ?? null,
+          alreadyAssignedInService: alreadyAssignedUserIds,
+          unavailableDayKeys,
+          unavailableServiceKeys,
+          blocksByUser,
+          userSlotsByDate,
+          monthlyCount: mutableMonthly,
+          historicalCount: historicalMap,
+        });
 
-            // NO está marcado como "no disponible" ese día
-            const dayKey = service.date.toISOString().slice(0, 10);
-            const isUnavailable = unavailableMap.get(`${u.id}|${dayKey}`);
-            if (isUnavailable) return false;
+        let chosen = candidates[0];
+        let isFallback = false;
 
-            // Tiene alguna pertenencia al ministerio por defecto Y la posición matching
-            if (defaultMinistry) {
-              const belongs = u.ministries.some(
-                (um) =>
-                  um.ministryId === defaultMinistry.id &&
-                  positionMatches(req.position, um.position)
-              );
-              if (!belongs) return false;
-            }
-
-            return true;
-          })
-          .sort((a, b) => {
-            // 1) Menos asignaciones este mes
-            const mA = mutableMonthly.get(a.id) ?? 0;
-            const mB = mutableMonthly.get(b.id) ?? 0;
-            if (mA !== mB) return mA - mB;
-
-            // 2) Menos asignaciones históricas
-            const hA = historicalMap.get(a.id) ?? 0;
-            const hB = historicalMap.get(b.id) ?? 0;
-            if (hA !== hB) return hA - hB;
-
-            // 3) Alfabético
-            return a.name.localeCompare(b.name);
+        // Cambio 1: si falta alguien con el cargo exacto, usar otro miembro disponible del ministerio
+        if (!chosen && allowAnyMember) {
+          const fallbackCandidates = rankCandidatesForSlot(users, {
+            service: serviceSlot,
+            requiredPosition: req.position,
+            targetMinistryId: targetMinistry?.id ?? null,
+            ignorePosition: true,
+            alreadyAssignedInService: alreadyAssignedUserIds,
+            unavailableDayKeys,
+            unavailableServiceKeys,
+            blocksByUser,
+            userSlotsByDate,
+            monthlyCount: mutableMonthly,
+            historicalCount: historicalMap,
           });
+          if (fallbackCandidates[0]) {
+            chosen = fallbackCandidates[0];
+            isFallback = true;
+          }
+        }
 
-        const chosen = candidates[0];
         if (!chosen) {
+          const poolToDiagnose = allowAnyMember
+            ? users.filter((u) =>
+                targetMinistry?.id
+                  ? u.ministries.some((um) => um.ministryId === targetMinistry.id)
+                  : u.ministries.length > 0
+              )
+            : users.filter((u) =>
+                targetMinistry?.id
+                  ? u.ministries.some(
+                      (um) =>
+                        um.ministryId === targetMinistry.id &&
+                        positionMatches(req.position, um.position)
+                    )
+                  : u.ministries.some((um) => positionMatches(req.position, um.position))
+              );
+
+          let reason = 'Sin candidatos disponibles para este horario/bloqueo';
+          if (poolToDiagnose.length === 0) {
+            reason = allowAnyMember
+              ? `No hay miembros activos en ${targetMinistry?.name ?? 'el ministerio'}`
+              : `Nadie en ${targetMinistry?.name ?? 'el ministerio'} tiene el cargo "${req.position}" en Equipo`;
+          } else {
+            const counts: Record<string, number> = {};
+            const labels: Record<string, string> = {
+              ASSIGNED: 'ya asignado',
+              BLOCKED: 'bloqueado',
+              DAY_OFF: 'día no disponible',
+              SERVICE_OFF: 'turno no disponible',
+              OVERLAP: 'choque de horario',
+            };
+            for (const m of poolToDiagnose) {
+              const ev = evaluateCandidateAvailability(m.id, serviceSlot, {
+                alreadyAssignedInService: alreadyAssignedUserIds,
+                unavailableDayKeys,
+                unavailableServiceKeys,
+                blocksByUser,
+                userSlotsByDate,
+              });
+              const lbl = ev.reason ? (labels[ev.reason] ?? ev.reason) : 'no disponible';
+              counts[lbl] = (counts[lbl] ?? 0) + 1;
+            }
+            const detail = Object.entries(counts)
+              .map(([lbl, n]) => `${n} ${lbl}`)
+              .join(', ');
+            reason = `Sin disponibles (${detail})`;
+          }
+
           unassigned.push({
             position: req.position,
-            reason: 'Sin candidatos disponibles',
+            reason,
           });
           totalUnassigned++;
           continue;
         }
 
-        const ministry = defaultMinistry ?? chosen.ministries[0]?.ministry;
+        const matchedMinistry =
+          targetMinistry ??
+          chosen.ministries.find((um) => positionMatches(req.position, um.position))?.ministry ??
+          chosen.ministries[0]?.ministry;
 
         assignments.push({
           position: req.position,
           userId: chosen.id,
           userName: chosen.name,
-          ministryId: ministry?.id ?? '',
-          ministryName: ministry?.name ?? '',
+          ministryId: matchedMinistry?.id ?? '',
+          ministryName: matchedMinistry?.name ?? '',
+          ...(isFallback ? { fallback: true } : {}),
         });
 
-        // Actualizar sets para no asignar 2 veces a la misma persona
         alreadyAssignedUserIds.add(chosen.id);
         mutableMonthly.set(chosen.id, (mutableMonthly.get(chosen.id) ?? 0) + 1);
+        const slotList = userSlotsByDate.get(`${chosen.id}|${dateKey}`) ?? [];
+        slotList.push(serviceSlot);
+        userSlotsByDate.set(`${chosen.id}|${dateKey}`, slotList);
         totalCreated++;
       }
     }
 
+    // Cambio 2: nota clara cuando ya está cubierto
+    const note =
+      assignments.length === 0 && unassigned.length === 0 && existingCount > 0
+        ? `Ya cubierto (${existingCount} asignado${existingCount === 1 ? '' : 's'})`
+        : undefined;
+
     preview.push({
       serviceId: service.id,
-      date: service.date.toISOString().slice(0, 10),
+      date: dateKey,
       startTime: service.startTime,
       endTime: service.endTime,
       title: service.title,
@@ -599,32 +1018,61 @@ export async function autoAssignMonth(
       assignments,
       unassigned,
       existingAssignments: existingCount,
+      ...(note ? { note } : {}),
     });
   }
 
-  // 9. Si no es dryRun, aplicar en DB
   if (!dryRun) {
-    await prisma.$transaction(async (tx) => {
-      for (const svc of preview) {
-        for (const a of svc.assignments) {
-          // Ignorar si ya existe (por seguridad)
-          const exists = await tx.assignment.findFirst({
-            where: { serviceId: svc.serviceId, userId: a.userId },
-          });
-          if (exists) continue;
+    const rowsToInsert = preview.flatMap((svc) =>
+      svc.assignments.map((a) => ({
+        serviceId: svc.serviceId,
+        userId: a.userId,
+        position: a.position,
+        ministryId: a.ministryId || null,
+        status: 'PENDING' as const,
+      }))
+    );
 
-          await tx.assignment.create({
-            data: {
-              serviceId: svc.serviceId,
-              userId: a.userId,
-              position: a.position,
-              ministryId: a.ministryId || null,
-              status: 'PENDING',
-            },
+    if (rowsToInsert.length > 0) {
+      await prisma.$transaction(async (tx) => {
+        const existingInServices = await tx.assignment.findMany({
+          where: {
+            serviceId: { in: preview.map((p) => p.serviceId) },
+            deletedAt: null,
+          },
+          select: { serviceId: true, userId: true },
+        });
+        const existingPairSet = new Set(
+          existingInServices.map((e) => `${e.serviceId}|${e.userId}`)
+        );
+        const filteredRows = rowsToInsert.filter(
+          (r) => !existingPairSet.has(`${r.serviceId}|${r.userId}`)
+        );
+
+        if (filteredRows.length > 0) {
+          await tx.assignment.createMany({
+            data: filteredRows,
+            skipDuplicates: true,
           });
+          if (actorUserId) {
+            await tx.auditLog.create({
+              data: {
+                churchId,
+                userId: actorUserId,
+                action: 'AUTO_ASSIGN_APPLIED',
+                entity: 'Service',
+                metadata: {
+                  year,
+                  month,
+                  ministryId: targetMinistry?.id ?? null,
+                  createdCount: filteredRows.length,
+                },
+              },
+            });
+          }
         }
-      }
-    });
+      });
+    }
   }
 
   return {

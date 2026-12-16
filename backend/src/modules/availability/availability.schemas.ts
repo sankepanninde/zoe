@@ -19,6 +19,14 @@ export const putDayStateSchema = z.object({
   estado: z.enum(['DISPONIBLE', 'NO_DISPONIBLE']),
 });
 
+// PUT /availability/me/days-batch
+export const putDaysBatchSchema = z.object({
+  fechas: z
+    .array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Formato YYYY-MM-DD requerido'))
+    .min(1)
+    .max(31),
+  estado: z.enum(['DISPONIBLE', 'NO_DISPONIBLE']),
+});
 // PUT /availability/me/services/:serviceId
 export const putServiceStateSchema = z.object({
   estado: z.enum(['DISPONIBLE', 'NO_DISPONIBLE']).nullable(),

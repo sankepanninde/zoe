@@ -31,7 +31,7 @@ function rolDeUsuario(role?: string): Rol {
 const RUTAS = [
   { id: 'inicio', label: 'Inicio', path: '/', grupo: 'Mi espacio', icono: LayoutDashboard, roles: ['siervo', 'lider', 'pastor', 'dev'] },
   { id: 'disponibilidad', label: 'Disponibilidad', path: '/availability', grupo: 'Mi espacio', icono: CalendarCheck, roles: ['siervo', 'lider', 'pastor', 'dev'] },
-  { id: 'mis-turnos', label: 'Mis turnos', path: '/my-schedule', grupo: 'Mi espacio', icono: CalendarDays, roles: ['siervo', 'dev'] },
+  { id: 'mis-turnos', label: 'Mis turnos', path: '/my-schedule', grupo: 'Mi espacio', icono: CalendarDays, roles: ['siervo', 'lider', 'pastor', 'dev'] },
   { id: 'cronograma', label: 'Cronograma', path: '/calendar', grupo: 'Equipo', icono: CalendarRange, roles: ['lider', 'pastor', 'dev'] },
   { id: 'mi-ministerio', label: 'Mi ministerio', path: '/', grupo: 'Equipo', icono: User, roles: ['lider', 'dev'] },
   { id: 'ministerios', label: 'Ministerios', path: '/', grupo: 'Equipo', icono: Layers, roles: ['pastor', 'dev'] },

@@ -3,30 +3,23 @@ import * as service from './availability.service.js';
 import {
   getAvailabilityQuerySchema,
   putDayStateSchema,
+  putDaysBatchSchema,
   putServiceStateSchema,
   createBlockSchema,
   updateBlockSchema,
 } from './availability.schemas.js';
-
-function requireUser(request: FastifyRequest, reply: FastifyReply) {
-  if (!request.user) {
-    reply.status(401).send({ code: 'UNAUTHORIZED', message: 'No autenticado' });
-    return null;
-  }
-  return request.user;
-}
+import { requireUser } from '../../lib/rbac.js';
 
 // ===========================================
 // GET /availability/me/services
 // ===========================================
-// GET /availability/me/services
 export async function listMineHandler(request: FastifyRequest, reply: FastifyReply) {
   const user = requireUser(request, reply);
   if (!user) return;
 
   const query = getAvailabilityQuerySchema.parse(request.query);
   const data = await service.getMyAvailability(user.id, query);
-  return reply.send(data); // Ahora data = { dias, bloqueos }
+  return reply.send(data);
 }
 
 // GET /availability/me/blocks
@@ -49,8 +42,30 @@ export async function putDayHandler(
   const user = requireUser(request, reply);
   if (!user) return;
 
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(request.params.fecha)) {
+    return reply.status(400).send({
+      code: 'VALIDATION_ERROR',
+      message: 'Formato de fecha inválido (YYYY-MM-DD)',
+    });
+  }
+
   const input = putDayStateSchema.parse(request.body);
   await service.setDayState(user.id, request.params.fecha, input.estado);
+  return reply.status(204).send();
+}
+
+// ===========================================
+// PUT /availability/me/days-batch
+// ===========================================
+export async function putDaysBatchHandler(
+  request: FastifyRequest,
+  reply: FastifyReply
+) {
+  const user = requireUser(request, reply);
+  if (!user) return;
+
+  const input = putDaysBatchSchema.parse(request.body);
+  await service.setDaysBatchState(user.id, input.fechas, input.estado);
   return reply.status(204).send();
 }
 

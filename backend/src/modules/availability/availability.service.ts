@@ -1,97 +1,100 @@
 import { prisma } from '../../lib/prisma.js';
 import { AuthError } from '../auth/auth.service.js';
-import { getAvailabilityQuerySchema } from './availability.schemas.js';
-
-// Helpers para fechas en Bogotá
-const getBogotaDate = (date: Date) => {
-  return new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'America/Bogota',
-    year: 'numeric', month: '2-digit', day: '2-digit'
-  }).format(date);
-};
+import {
+  getDateKeyInTimeZone,
+  isDateBlockedByRules,
+  iterateDateKeys,
+  toUtcDateKey,
+} from '../services/scheduling.logic.js';
 
 export async function getMyAvailability(userId: string, query: { desde: string; hasta: string }) {
-  const user = await prisma.user.findUnique({ where: { id: userId } });
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    include: { church: { select: { timezone: true } } },
+  });
   if (!user) throw new AuthError('Usuario no encontrado', 404);
 
-  const start = new Date(`${query.desde}T00:00:00.000-05:00`);
-  const end = new Date(`${query.hasta}T23:59:59.999-05:00`);
+  const timeZone = user.church?.timezone || 'America/Bogota';
+  const start = new Date(`${query.desde}T00:00:00.000Z`);
+  const end = new Date(`${query.hasta}T23:59:59.999Z`);
 
-  // 1. Traer bloqueos del usuario
-  const blocks = await prisma.availabilityBlock.findMany({
-    where: { userId },
-  });
+  const [blocks, daysConfig, serviceConfigs, userMinistries, services] = await Promise.all([
+    prisma.availabilityBlock.findMany({
+      where: { userId },
+      orderBy: { desde: 'asc' },
+    }),
+    prisma.availability.findMany({
+      where: { userId, date: { gte: start, lte: end } },
+    }),
+    prisma.availabilityService.findMany({
+      where: { userId },
+    }),
+    prisma.userMinistry.findMany({
+      where: { userId },
+      include: { ministry: { select: { id: true, name: true } } },
+    }),
+    prisma.service.findMany({
+      where: {
+        churchId: user.churchId,
+        deletedAt: null,
+        status: { not: 'CANCELLED' },
+        date: { gte: start, lte: end },
+      },
+      include: {
+        serviceType: { select: { name: true } },
+        assignments: {
+          where: { deletedAt: null, userId },
+          include: { ministry: { select: { name: true } } },
+        },
+      },
+      orderBy: [{ date: 'asc' }, { startTime: 'asc' }],
+    }),
+  ]);
 
-  // 2. Traer configuraciones de días
-  const daysConfig = await prisma.availability.findMany({
-    where: { userId, date: { gte: start, lte: end } },
-  });
-  const dayConfigMap = new Map(daysConfig.map(d => [d.date.toISOString().slice(0, 10), d.available]));
+  const dayConfigMap = new Map(
+    daysConfig.map((d) => [toUtcDateKey(d.date), d.available])
+  );
+  const serviceConfigMap = new Map(
+    serviceConfigs.map((s) => [s.serviceId, s.estado])
+  );
+  const primaryMinistryName = userMinistries[0]?.ministry?.name ?? 'Iglesia';
 
-  // 3. Traer estados de servicios
-  const serviceConfigs = await prisma.availabilityService.findMany({
-    where: { userId },
-  });
-  const serviceConfigMap = new Map(serviceConfigs.map(s => [s.serviceId, s.estado]));
+  const servicesByDate = new Map<string, typeof services>();
+  for (const s of services) {
+    const dk = getDateKeyInTimeZone(s.date, timeZone);
+    const list = servicesByDate.get(dk) ?? [];
+    list.push(s);
+    servicesByDate.set(dk, list);
+  }
 
-  // 4. Traer servicios en el rango (que pertenezcan a los ministerios del usuario o de la iglesia)
-  const userMinistries = await prisma.userMinistry.findMany({ where: { userId } });
-  const ministryIds = userMinistries.map(m => m.ministryId);
-
-  const services = await prisma.service.findMany({
-    where: {
-      churchId: user.churchId,
-      deletedAt: null,
-      date: { gte: start, lte: end },
-      OR: [
-        { assignments: { some: { userId } } }, // asignado directo
-        // Asumiendo que todos los servicios de la iglesia aplican, o filtramos por ministerio:
-        // Si Service tuviera ministryId, lo filtraríamos aquí.
-      ]
-    },
-    include: { serviceType: true, assignments: { include: { ministry: true } } }
-  });
-
-  // Procesar días
-  const result = [];
-  const current = new Date(start);
-  
-  while (current <= end) {
-    const dateStr = current.toISOString().slice(0, 10);
-    const dayOfMonth = current.getDate();
-    const month = current.getMonth();
-    
-    // Lógica de bloqueos
-    let bloqueado = false;
-    for (const block of blocks) {
-      if (block.repite === 'NINGUNA' || !block.repite) {
-        if (dateStr >= block.desde.toISOString().slice(0, 10) && dateStr <= block.hasta.toISOString().slice(0, 10)) {
-          bloqueado = true; break;
-        }
-      } else {
-        // Repetición lógica mensual/anual en Bogotá
-        const blockStart = new Date(block.desde);
-        if (block.repite === 'MENSUAL' && blockStart.getDate() === dayOfMonth) bloqueado = true;
-        if (block.repite === 'ANUAL' && blockStart.getDate() === dayOfMonth && blockStart.getMonth() === month) bloqueado = true;
-      }
-    }
-
+  const dateKeys = iterateDateKeys(query.desde, query.hasta);
+  const result = dateKeys.map((dateStr) => {
+    const bloqueado = isDateBlockedByRules(dateStr, blocks);
     const dayOverride = dayConfigMap.get(dateStr);
-    const estadoDia = dayOverride === true ? 'DISPONIBLE' : dayOverride === false ? 'NO_DISPONIBLE' : null;
+    const estadoDia =
+      dayOverride === true
+        ? 'DISPONIBLE'
+        : dayOverride === false
+          ? 'NO_DISPONIBLE'
+          : null;
 
-    const servicesOfDay = services.filter(s => getBogotaDate(s.date) === dateStr).map(s => {
-      const assignedMinistry = s.assignments.find(a => a.userId === userId)?.ministry?.name ?? 'Iglesia';
+    const servicesOfDay = (servicesByDate.get(dateStr) ?? []).map((s) => {
+      const assignedMinistry =
+        s.assignments[0]?.ministry?.name ?? primaryMinistryName;
       const sConfig = serviceConfigMap.get(s.id);
-      
-      let estado: string = 'PENDIENTE';
-      let fuente: string = 'pendiente';
-      
+
+      let estado = 'PENDIENTE';
+      let fuente = 'pendiente';
+
       if (bloqueado) {
-        estado = 'NO_DISPONIBLE'; fuente = 'bloqueo';
+        estado = 'NO_DISPONIBLE';
+        fuente = 'bloqueo';
       } else if (sConfig) {
-        estado = sConfig; fuente = 'servicio';
+        estado = sConfig;
+        fuente = 'servicio';
       } else if (dayOverride !== undefined) {
-        estado = dayOverride ? 'DISPONIBLE' : 'NO_DISPONIBLE'; fuente = 'dia';
+        estado = dayOverride ? 'DISPONIBLE' : 'NO_DISPONIBLE';
+        fuente = 'dia';
       }
 
       return {
@@ -106,21 +109,18 @@ export async function getMyAvailability(userId: string, query: { desde: string; 
       };
     });
 
-    result.push({
+    return {
       fecha: dateStr,
       bloqueado,
       estado: estadoDia,
       servicios: servicesOfDay,
-    });
+    };
+  });
 
-    current.setDate(current.getDate() + 1);
-  }
-
-    // Formatear bloqueos con las fechas originales (sin expandir)
   const bloqueos = blocks.map((b) => ({
     id: b.id,
-    desde: b.desde.toISOString().slice(0, 10),
-    hasta: b.hasta.toISOString().slice(0, 10),
+    desde: toUtcDateKey(b.desde),
+    hasta: toUtcDateKey(b.hasta),
     repite:
       b.repite === 'ANUAL'
         ? 'anual'
@@ -133,18 +133,13 @@ export async function getMyAvailability(userId: string, query: { desde: string; 
   return { dias: result, bloqueos };
 }
 
-// ===========================================
-// GET /availability/me/blocks
-// ===========================================
 export async function listBlocks(
   userId: string,
   query: { desde: string; hasta: string }
 ) {
-  const start = new Date(`${query.desde}T00:00:00.000-05:00`);
-  const end = new Date(`${query.hasta}T23:59:59.999-05:00`);
+  const start = new Date(`${query.desde}T00:00:00.000Z`);
+  const end = new Date(`${query.hasta}T23:59:59.999Z`);
 
-  // Solapamiento: el bloqueo [b.desde, b.hasta] se solapa con [start, end] si:
-  //   b.desde <= end  AND  b.hasta >= start
   const blocks = await prisma.availabilityBlock.findMany({
     where: {
       userId,
@@ -154,11 +149,10 @@ export async function listBlocks(
     orderBy: { desde: 'asc' },
   });
 
-  // Devolvemos con las fechas originales (NO expandimos repetidos)
   return blocks.map((b) => ({
     id: b.id,
-    desde: b.desde.toISOString().slice(0, 10),
-    hasta: b.hasta.toISOString().slice(0, 10),
+    desde: toUtcDateKey(b.desde),
+    hasta: toUtcDateKey(b.hasta),
     repite:
       b.repite === 'ANUAL'
         ? 'anual'
@@ -169,8 +163,12 @@ export async function listBlocks(
   }));
 }
 
-export async function setDayState(userId: string, fecha: string, estado: 'DISPONIBLE' | 'NO_DISPONIBLE') {
-  const date = new Date(`${fecha}T12:00:00.000Z`); // Mediodía para evitar problemas de TZ
+export async function setDayState(
+  userId: string,
+  fecha: string,
+  estado: 'DISPONIBLE' | 'NO_DISPONIBLE'
+) {
+  const date = new Date(`${fecha}T12:00:00.000Z`);
   const available = estado === 'DISPONIBLE';
 
   await prisma.availability.upsert({
@@ -180,9 +178,41 @@ export async function setDayState(userId: string, fecha: string, estado: 'DISPON
   });
 }
 
-export async function setServiceState(userId: string, serviceId: string, estado: 'DISPONIBLE' | 'NO_DISPONIBLE' | null) {
-  // Validar que el servicio existe y el usuario tiene acceso (ej. está en un ministerio relacionado)
-  const service = await prisma.service.findUnique({ where: { id: serviceId } });
+export async function setDaysBatchState(
+  userId: string,
+  fechas: string[],
+  estado: 'DISPONIBLE' | 'NO_DISPONIBLE'
+) {
+  const available = estado === 'DISPONIBLE';
+  const uniqueDates = Array.from(new Set(fechas));
+
+  await prisma.$transaction(async (tx) => {
+    for (const fecha of uniqueDates) {
+      const date = new Date(`${fecha}T12:00:00.000Z`);
+      await tx.availability.upsert({
+        where: { userId_date: { userId, date } },
+        update: { available },
+        create: { userId, date, available },
+      });
+    }
+  });
+}
+
+export async function setServiceState(
+  userId: string,
+  serviceId: string,
+  estado: 'DISPONIBLE' | 'NO_DISPONIBLE' | null
+) {
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { churchId: true },
+  });
+  if (!user) throw new AuthError('Usuario no encontrado', 404);
+
+  const service = await prisma.service.findFirst({
+    where: { id: serviceId, churchId: user.churchId, deletedAt: null },
+    select: { id: true },
+  });
   if (!service) throw new AuthError('Servicio no encontrado', 404);
 
   if (estado === null) {
@@ -196,19 +226,26 @@ export async function setServiceState(userId: string, serviceId: string, estado:
   }
 }
 
-export async function createBlock(userId: string, data: { desde: string; hasta: string; repite: string; motivo?: string }) {
+export async function createBlock(
+  userId: string,
+  data: { desde: string; hasta: string; repite: string; motivo?: string }
+) {
   const desde = new Date(`${data.desde}T12:00:00.000Z`);
   const hasta = new Date(`${data.hasta}T12:00:00.000Z`);
-  
-  // Prisma enum mapping
-  const repiteEnum = data.repite === 'anual' ? 'ANUAL' : data.repite === 'mensual' ? 'MENSUAL' : 'NINGUNA';
+
+  const repiteEnum =
+    data.repite === 'anual' ? 'ANUAL' : data.repite === 'mensual' ? 'MENSUAL' : 'NINGUNA';
 
   return prisma.availabilityBlock.create({
-    data: { userId, desde, hasta, repite: repiteEnum, motivo: data.motivo }
+    data: { userId, desde, hasta, repite: repiteEnum, motivo: data.motivo },
   });
 }
 
-export async function updateBlock(userId: string, id: string, data: any) {
+export async function updateBlock(
+  userId: string,
+  id: string,
+  data: { desde?: string; hasta?: string; repite?: string; motivo?: string }
+) {
   const block = await prisma.availabilityBlock.findFirst({ where: { id, userId } });
   if (!block) throw new AuthError('Bloqueo no encontrado', 404);
 
@@ -217,9 +254,16 @@ export async function updateBlock(userId: string, id: string, data: any) {
     data: {
       ...(data.desde && { desde: new Date(`${data.desde}T12:00:00.000Z`) }),
       ...(data.hasta && { hasta: new Date(`${data.hasta}T12:00:00.000Z`) }),
-      ...(data.repite && { repite: data.repite === 'anual' ? 'ANUAL' : data.repite === 'mensual' ? 'MENSUAL' : 'NINGUNA' }),
+      ...(data.repite && {
+        repite:
+          data.repite === 'anual'
+            ? 'ANUAL'
+            : data.repite === 'mensual'
+              ? 'MENSUAL'
+              : 'NINGUNA',
+      }),
       ...(data.motivo !== undefined && { motivo: data.motivo }),
-    }
+    },
   });
 }
 

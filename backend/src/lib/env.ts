@@ -65,4 +65,19 @@ if (parsed.data.JWT_ACCESS_SECRET === parsed.data.JWT_REFRESH_SECRET) {
   process.exit(1);
 }
 
+if (parsed.data.NODE_ENV === 'production') {
+  const defaultSecrets = new Set([
+    'zoe-local-dev-access-secret-key-minimum-32-chars',
+    'zoe-local-dev-refresh-secret-key-minimum-32-chars',
+    'zoe-local-dev-cookie-secret-key-minimum-32-chars',
+  ]);
+  if (
+    defaultSecrets.has(parsed.data.JWT_ACCESS_SECRET) ||
+    defaultSecrets.has(parsed.data.JWT_REFRESH_SECRET) ||
+    defaultSecrets.has(parsed.data.COOKIE_SECRET)
+  ) {
+    console.error('❌ Configura JWT_ACCESS_SECRET, JWT_REFRESH_SECRET y COOKIE_SECRET reales en producción');
+    process.exit(1);
+  }
+}
 export const env = parsed.data;

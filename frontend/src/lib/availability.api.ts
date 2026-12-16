@@ -76,6 +76,8 @@ export const getMiDisponibilidad = (desde: string, hasta: string) =>
 /** PUT /availability/me/days/:fecha. Responde 204: invalida la consulta después. */
 export const fijarDia = (fecha: string, estado: EstadoDia) =>
   api.put(`/availability/me/days/${fecha}`, { estado });
+export const fijarDiasBatch = (fechas: string[], estado: EstadoDia) =>
+  api.put('/availability/me/days-batch', { fechas, estado });
 
 /** PUT /availability/me/services/:serviceId. null borra la decisión y vuelve a pendiente. */
 export const fijarServicio = (serviceId: string, estado: EstadoDia | null) =>

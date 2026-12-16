@@ -92,6 +92,29 @@ export async function deleteService(id: string): Promise<void> {
   await api.delete(`/services/${id}`);
 }
 
+export async function updateServiceStatus(
+  id: string,
+  status: 'PENDING' | 'CONFIRMED' | 'CANCELLED'
+): Promise<Service> {
+  const { data } = await api.patch<{ service: Service }>(`/services/${id}/status`, { status });
+  return data.service;
+}
+
+export interface TeamAvailabilityEntry {
+  userId: string;
+  available: boolean;
+  reason: 'ASSIGNED' | 'BLOCKED' | 'DAY_OFF' | 'SERVICE_OFF' | 'OVERLAP' | null;
+}
+
+export async function getServiceTeamAvailability(
+  serviceId: string
+): Promise<TeamAvailabilityEntry[]> {
+  const { data } = await api.get<{ availability: TeamAvailabilityEntry[] }>(
+    `/services/${serviceId}/team-availability`
+  );
+  return data.availability;
+}
+
 // ===========================================
 // ASSIGNMENTS
 // ===========================================
@@ -220,9 +243,11 @@ export interface AutoAssignProposal {
     userName: string;
     ministryId: string;
     ministryName: string;
+    fallback?: boolean;
   }>;
   unassigned: Array<{ position: string; reason: string }>;
   existingAssignments: number;
+  note?: string;
 }
 
 export interface AutoAssignResult {
@@ -242,6 +267,14 @@ export async function autoAssign(payload: {
   year: number;
   month: number;
   dryRun: boolean;
+  ministryId?: string;
+  allowAnyMember?: boolean;
+  customAssignments?: Array<{
+    serviceId: string;
+    userId: string;
+    position: string;
+    ministryId?: string | null;
+  }>;
 }): Promise<AutoAssignResult> {
   const { data } = await api.post<AutoAssignResult>(
     '/services/auto-assign',
