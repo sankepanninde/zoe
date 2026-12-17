@@ -136,10 +136,11 @@ export async function autoAssignHandler(
     input.dryRun,
     input.ministryId,
     user.id,
-    user.role,
     {
       allowAnyMember: input.allowAnyMember,
+      slotsPerService: input.slotsPerService,
       customAssignments: input.customAssignments,
+      actorRole: user.role,
     }
   );
   return reply.send(result);

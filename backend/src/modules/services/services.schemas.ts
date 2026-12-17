@@ -60,23 +60,21 @@ export type CreateServiceInput = z.infer<typeof createServiceSchema>;
 export type UpdateServiceInput = z.infer<typeof updateServiceSchema>;
 export type ListServicesQuery = z.infer<typeof listServicesQuerySchema>;
 
+export const autoAssignCustomSlotSchema = z.object({
+  serviceId: z.string().min(1),
+  position: z.string().min(1).max(60),
+  userId: z.string().min(1),
+  ministryId: z.string().min(1).optional().nullable(),
+});
+
 export const autoAssignSchema = z.object({
   year: z.coerce.number().int().min(2024).max(2100),
   month: z.coerce.number().int().min(0).max(11),
   dryRun: z.boolean().default(true),
   ministryId: z.string().min(1).optional(),
   allowAnyMember: z.boolean().default(true),
-  customAssignments: z
-    .array(
-      z.object({
-        serviceId: z.string().min(1),
-        userId: z.string().min(1),
-        position: z.string().min(1).max(50),
-        ministryId: z.string().min(1).optional().nullable(),
-      })
-    )
-    .max(500)
-    .optional(),
+  slotsPerService: z.coerce.number().int().min(1).max(10).optional(),
+  customAssignments: z.array(autoAssignCustomSlotSchema).max(300).optional(),
 });
 
 export type AutoAssignInput = z.infer<typeof autoAssignSchema>;

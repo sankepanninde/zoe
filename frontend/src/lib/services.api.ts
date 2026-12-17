@@ -229,6 +229,15 @@ export async function deleteRequirement(id: string): Promise<void> {
 // AUTO-ASSIGN
 // ===========================================
 
+export interface AutoAssignCandidateOption {
+  userId: string;
+  userName: string;
+  position: string | null;
+  ministryId: string;
+  ministryName: string;
+  fallback: boolean;
+}
+
 export interface AutoAssignProposal {
   serviceId: string;
   date: string;
@@ -244,6 +253,7 @@ export interface AutoAssignProposal {
     ministryId: string;
     ministryName: string;
     fallback?: boolean;
+    candidates?: AutoAssignCandidateOption[];
   }>;
   unassigned: Array<{ position: string; reason: string }>;
   existingAssignments: number;
@@ -263,18 +273,21 @@ export interface AutoAssignResult {
   };
 }
 
+export interface AutoAssignCustomSlotInput {
+  serviceId: string;
+  position: string;
+  userId: string;
+  ministryId?: string | null;
+}
+
 export async function autoAssign(payload: {
   year: number;
   month: number;
   dryRun: boolean;
   ministryId?: string;
   allowAnyMember?: boolean;
-  customAssignments?: Array<{
-    serviceId: string;
-    userId: string;
-    position: string;
-    ministryId?: string | null;
-  }>;
+  slotsPerService?: number;
+  customAssignments?: AutoAssignCustomSlotInput[];
 }): Promise<AutoAssignResult> {
   const { data } = await api.post<AutoAssignResult>(
     '/services/auto-assign',

@@ -4,6 +4,7 @@ import { toast } from 'sonner';
 import { getApiError } from '@/lib/api';
 import {
   autoAssign,
+  type AutoAssignCustomSlotInput,
   bulkUpsertRequirements,
   createService,
   createServiceType,
@@ -868,10 +869,10 @@ export function AutoAssignModal(props: {
   monthIndex: number;
   ministries: Ministry[];
   usuarios?: User[];
-  onOpenConfig?: (tab?: 'puestos' | 'tipos' | 'domingos') => void;
   onCerrar: () => void;
+  onOpenConfig?: (tab?: 'puestos' | 'tipos' | 'domingos') => void;
 }) {
-  const { year, monthIndex, ministries, usuarios = [], onOpenConfig, onCerrar } = props;
+  const { year, monthIndex, ministries, onCerrar } = props;
   const qc = useQueryClient();
 
   const defaultSonido = useMemo(
@@ -879,6 +880,7 @@ export function AutoAssignModal(props: {
     [ministries],
   );
   const [ministryId, setMinistryId] = useState(defaultSonido);
+  const [slotsPerService, setSlotsPerService] = useState<number>(2);
   const [allowAnyMember, setAllowAnyMember] = useState(true);
   const [overrides, setOverrides] = useState<Record<string, string>>({});
 
@@ -888,45 +890,44 @@ export function AutoAssignModal(props: {
 
   useEffect(() => {
     setOverrides({});
-  }, [year, monthIndex, ministryId, allowAnyMember]);
+  }, [ministryId, slotsPerService, allowAnyMember, year, monthIndex]);
 
   const monthName = capitalize(
     new Date(year, monthIndex, 1).toLocaleDateString('es-CO', { month: 'long', year: 'numeric' }),
   );
 
   const previewQuery = useQuery({
-    queryKey: ['auto-assign-preview', year, monthIndex, ministryId, allowAnyMember],
+    queryKey: ['auto-assign-preview', year, monthIndex, ministryId, slotsPerService, allowAnyMember],
     queryFn: () =>
       autoAssign({
         year,
         month: monthIndex,
         dryRun: true,
         allowAnyMember,
+        slotsPerService,
         ...(ministryId ? { ministryId } : {}),
       }),
   });
 
-  const membersForSelect = useMemo(() => {
-    const list = usuarios.filter(
-      (u) =>
-        u.active &&
-        (!ministryId || (u.ministries ?? []).some((um) => um.ministry.id === ministryId)),
-    );
-    return [...list].sort((a, b) => a.name.localeCompare(b.name));
-  }, [usuarios, ministryId]);
-
   const data = previewQuery.data;
 
-  const customAssignments = useMemo(() => {
+  const customAssignments = useMemo<AutoAssignCustomSlotInput[]>(() => {
     if (!data) return [];
-    return data.preview.flatMap((svc) =>
-      svc.assignments.map((a, idx) => ({
-        serviceId: svc.serviceId,
-        userId: overrides[`${svc.serviceId}|${idx}`] ?? a.userId,
-        position: a.position,
-        ministryId: a.ministryId || ministryId || null,
-      })),
-    );
+    const rows: AutoAssignCustomSlotInput[] = [];
+    for (const svc of data.preview) {
+      svc.assignments.forEach((a, idx) => {
+        const key = `${svc.serviceId}|${idx}`;
+        const chosenUserId = overrides[key] ?? a.userId;
+        const chosenCandidate = a.candidates?.find((c) => c.userId === chosenUserId);
+        rows.push({
+          serviceId: svc.serviceId,
+          position: chosenCandidate?.position || a.position,
+          userId: chosenUserId,
+          ministryId: chosenCandidate?.ministryId || a.ministryId || ministryId || null,
+        });
+      });
+    }
+    return rows;
   }, [data, overrides, ministryId]);
 
   const aplicar = useMutation({
@@ -936,22 +937,22 @@ export function AutoAssignModal(props: {
         month: monthIndex,
         dryRun: false,
         allowAnyMember,
+        slotsPerService,
         ...(ministryId ? { ministryId } : {}),
         ...(customAssignments.length > 0 ? { customAssignments } : {}),
       }),
     onSuccess: (res) => {
       toast.success(`Se crearon ${res.summary.assignmentsCreated} asignaciones`);
       void qc.invalidateQueries({ queryKey: ['services'] });
-      void qc.invalidateQueries({ queryKey: ['auto-assign-preview'] });
       onCerrar();
     },
     onError: (e) => toast.error(getApiError(e)),
   });
 
-  const missingConfigCount = useMemo(
-    () => (data?.preview ?? []).filter((svc) => svc.note?.startsWith('Sin puestos')).length,
-    [data],
-  );
+  const sinMiembros =
+    !!data &&
+    data.preview.length > 0 &&
+    data.preview.every((svc) => svc.note?.includes('Aún no hay miembros'));
 
   return (
     <div className="k-scrim" role="presentation" onClick={onCerrar}>
@@ -987,19 +988,36 @@ export function AutoAssignModal(props: {
               ))}
             </select>
           </label>
-          <div className="cro-auto-note">
-            <label className="cro-check-inline">
-              <input
-                type="checkbox"
-                checked={allowAnyMember}
-                onChange={(e) => setAllowAnyMember(e.target.checked)}
-              />
-              <span className="k-field__label">Usar respaldo del ministerio</span>
-            </label>
-            <p className="k-muted" style={{ margin: 0, fontSize: 12 }}>
-              Si nadie tiene el cargo exacto en Equipo, completa con otro miembro disponible del ministerio.
-            </p>
+
+          <div className="k-field">
+            <span className="k-field__label">Personas por culto</span>
+            <div className="k-seg" role="group" aria-label="Personas por culto">
+              {[1, 2, 3, 4].map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  aria-pressed={slotsPerService === n}
+                  onClick={() => setSlotsPerService(n)}
+                >
+                  {n}
+                </button>
+              ))}
+            </div>
           </div>
+        </div>
+
+        <div className="cro-auto-note">
+          <label className="cro-check-inline">
+            <input
+              type="checkbox"
+              checked={allowAnyMember}
+              onChange={(e) => setAllowAnyMember(e.target.checked)}
+            />
+            <strong>Usar roles de Equipo y respaldo del ministerio</strong>
+          </label>
+          <p className="k-muted" style={{ margin: 0 }}>
+            Toma los roles que cada miembro tiene en Equipo. Si falta alguien de ese rol o nadie tiene cargo escrito, completa con otro miembro disponible sin configuraciones previas.
+          </p>
         </div>
 
         {previewQuery.isPending && <p className="k-muted">Calculando propuesta de turnos…</p>}
@@ -1032,150 +1050,84 @@ export function AutoAssignModal(props: {
               </div>
             </div>
 
-            {missingConfigCount > 0 && onOpenConfig && (
-              <div className="cro-warn-inline" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                <span>Hay {missingConfigCount} servicio(s) sin puestos configurados para su tipo de culto.</span>
-                <button
-                  type="button"
-                  className="k-btn k-btn--ghost k-btn--auto"
-                  onClick={() => {
-                    onCerrar();
-                    onOpenConfig('puestos');
-                  }}
-                >
-                  Configurar puestos
-                </button>
-              </div>
+            {sinMiembros && (
+              <p className="cro-warn-inline">
+                Este ministerio aún no tiene miembros asignados. Agrega personas en <strong>Equipo</strong> y vuelve a abrir Auto-asignar.
+              </p>
             )}
 
             <div className="cro-auto-list">
               {data.preview.length === 0 && (
-                <div className="cro-auto-row">
-                  <p className="k-muted" style={{ margin: 0 }}>
-                    No hay servicios programados en {monthName}.
-                  </p>
-                  {onOpenConfig && (
-                    <div>
-                      <button
-                        type="button"
-                        className="k-btn k-btn--ghost k-btn--auto"
-                        onClick={() => {
-                          onCerrar();
-                          onOpenConfig('domingos');
-                        }}
-                      >
-                        Generar domingos del año
-                      </button>
-                    </div>
-                  )}
-                </div>
+                <p className="k-muted">
+                  No hay servicios programados en {monthName}. Usa “Configurar → Generar domingos” o crea un servicio primero.
+                </p>
               )}
+              {data.preview.map((svc) => (
+                <div key={svc.serviceId} className="cro-auto-row">
+                  <div className="cro-auto-row__head">
+                    <strong>
+                      {capitalize(formatEsDate(svc.date, { weekday: 'short', day: 'numeric', month: 'short' }))} · {shortTime(svc.startTime)}
+                    </strong>
+                    <span className="k-muted">{svc.title || svc.serviceTypeName}</span>
+                  </div>
 
-              {data.preview.map((svc) => {
-                const chosenInService = new Set(
-                  svc.assignments.map((a, i) => overrides[`${svc.serviceId}|${i}`] ?? a.userId),
-                );
+                  {svc.assignments.length === 0 && svc.unassigned.length === 0 && (
+                    <span className="k-muted">{svc.note || 'Sin cambios pendientes'}</span>
+                  )}
 
-                return (
-                  <div key={svc.serviceId} className="cro-auto-row">
-                    <div className="cro-auto-row__head">
-                      <strong>
-                        {capitalize(formatEsDate(svc.date, { weekday: 'short', day: 'numeric', month: 'short' }))} · {shortTime(svc.startTime)}
-                      </strong>
-                      <span className="k-muted">{svc.title || svc.serviceTypeName}</span>
-                    </div>
+                  {svc.assignments.map((a, idx) => {
+                    const key = `${svc.serviceId}|${idx}`;
+                    const selectedUserId = overrides[key] ?? a.userId;
+                    const candidates = a.candidates && a.candidates.length > 0 ? a.candidates : null;
+                    return (
+                      <div key={`${a.position}-${idx}`} className="cro-auto-slot">
+                        <span>
+                          {a.position}
+                          {a.fallback && !overrides[key] ? (
+                            <small className="k-muted"> · Respaldo</small>
+                          ) : null}
+                        </span>
 
-                    {svc.assignments.length === 0 && svc.unassigned.length === 0 && (
-                      <div className="cro-auto-slot">
-                        <span className="k-muted">{svc.note || 'Sin cambios pendientes'}</span>
-                        {svc.note?.startsWith('Sin puestos') && onOpenConfig && (
-                          <button
-                            type="button"
-                            className="k-btn k-btn--ghost k-btn--auto"
-                            onClick={() => {
-                              onCerrar();
-                              onOpenConfig('puestos');
-                            }}
+                        {candidates ? (
+                          <select
+                            className="k-select--compact"
+                            aria-label={`${a.position} para ${svc.date}`}
+                            value={selectedUserId}
+                            onChange={(e) =>
+                              setOverrides((prev) => ({ ...prev, [key]: e.target.value }))
+                            }
                           >
-                            Configurar puestos
-                          </button>
+                            {candidates.map((c) => (
+                              <option key={c.userId} value={c.userId}>
+                                {c.userName}
+                                {c.position ? ` (${c.position})` : ''}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <strong style={{ color: 'var(--ok)' }}>→ {a.userName}</strong>
                         )}
                       </div>
-                    )}
+                    );
+                  })}
 
-                    {svc.assignments.map((a, idx) => {
-                      const slotKey = `${svc.serviceId}|${idx}`;
-                      const currentUserId = overrides[slotKey] ?? a.userId;
-                      const isOverridden = Boolean(overrides[slotKey] && overrides[slotKey] !== a.userId);
-                      const hasCurrentInList = membersForSelect.some((u) => u.id === a.userId);
-
-                      return (
-                        <div key={`${slotKey}-${a.position}`} className="cro-auto-slot">
-                          <span>
-                            {a.position}
-                            {a.fallback && !isOverridden && (
-                              <small className="k-muted" style={{ marginLeft: 6 }}>
-                                (respaldo)
-                              </small>
-                            )}
-                          </span>
-
-                          {membersForSelect.length > 0 ? (
-                            <select
-                              className="k-select cro-auto-select"
-                              aria-label={`${a.position} para ${svc.date}`}
-                              value={currentUserId}
-                              onChange={(e) =>
-                                setOverrides((prev) => ({
-                                  ...prev,
-                                  [slotKey]: e.target.value,
-                                }))
-                              }
-                            >
-                              {!hasCurrentInList && (
-                                <option value={a.userId}>{a.userName}</option>
-                              )}
-                              {membersForSelect.map((u) => {
-                                const minEntry = (u.ministries ?? []).find(
-                                  (um) => um.ministry.id === ministryId,
-                                );
-                                const pos = minEntry?.position || u.position;
-                                const usedElsewhere =
-                                  u.id !== currentUserId && chosenInService.has(u.id);
-                                return (
-                                  <option key={u.id} value={u.id} disabled={usedElsewhere}>
-                                    {u.name}
-                                    {pos ? ` · ${pos}` : ''}
-                                    {usedElsewhere ? ' (ya elegido)' : ''}
-                                  </option>
-                                );
-                              })}
-                            </select>
-                          ) : (
-                            <strong style={{ color: 'var(--ok)' }}>→ {a.userName}</strong>
-                          )}
-                        </div>
-                      );
-                    })}
-
-                    {svc.unassigned.map((u, idx) => (
-                      <div key={`un-${idx}`} className="cro-auto-slot">
-                        <span>{u.position}</span>
-                        <span style={{ color: 'var(--warm)' }}>{u.reason}</span>
-                      </div>
-                    ))}
-                  </div>
-                );
-              })}
+                  {svc.unassigned.map((u, idx) => (
+                    <div key={`un-${idx}`} className="cro-auto-slot">
+                      <span>{u.position}</span>
+                      <span style={{ color: 'var(--warm)' }}>{u.reason}</span>
+                    </div>
+                  ))}
+                </div>
+              ))}
             </div>
           </>
         )}
 
         <div className="cro-modal__foot">
           <span className="k-muted">
-            {customAssignments.length === 0
+            {data && data.summary.assignmentsCreated === 0
               ? 'No hay nuevos turnos por aplicar.'
-              : 'Puedes ajustar cualquier nombre antes de aplicar.'}
+              : 'Los turnos se crean en estado Pendiente para confirmación del equipo.'}
           </span>
           <div className="cro-modal__actions">
             <button type="button" className="k-btn k-btn--ghost k-btn--auto" onClick={onCerrar}>
@@ -1184,7 +1136,7 @@ export function AutoAssignModal(props: {
             <button
               type="button"
               className="k-btn k-btn--auto"
-              disabled={aplicar.isPending || customAssignments.length === 0}
+              disabled={aplicar.isPending || !data || data.summary.assignmentsCreated === 0}
               onClick={() => aplicar.mutate()}
             >
               {aplicar.isPending ? 'Aplicando…' : 'Aplicar asignaciones'}
@@ -1193,18 +1145,6 @@ export function AutoAssignModal(props: {
         </div>
       </div>
     </div>
-  );
-}
-
-export function TiposServicioModal(props: { onCerrar: () => void }) {
-  return (
-    <ConfigCronogramaModal year={new Date().getFullYear()} tipos={[]} initialTab="tipos" onCerrar={props.onCerrar} />
-  );
-}
-
-export function RequirementsModal(props: { tipos: { id: string; name: string }[]; onCerrar: () => void }) {
-  return (
-    <ConfigCronogramaModal year={new Date().getFullYear()} tipos={props.tipos} initialTab="puestos" onCerrar={props.onCerrar} />
   );
 }
 
