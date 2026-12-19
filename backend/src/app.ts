@@ -22,6 +22,7 @@ import { usersRoutes } from './modules/users/users.routes.js';
 import { positionRequirementsRoutes } from './modules/position-requirements/position-requirements.routes.js';
 import { availabilityRoutes } from './modules/availability/availability.routes.js';
 import { calendarRoutes } from './modules/calendar/calendar.routes.js';
+import { notificationsRoutes } from './modules/notifications/notifications.routes.js';
 
 export async function buildApp() {
   const app = Fastify({
@@ -95,6 +96,7 @@ export async function buildApp() {
   await app.register(positionRequirementsRoutes, { prefix: '/api/position-requirements' });
   await app.register(availabilityRoutes, { prefix: '/api/availability' });
   await app.register(calendarRoutes, { prefix: '/api/calendar' });
+  await app.register(notificationsRoutes, { prefix: '/api/notifications' });
 
   // Manejo global de errores
   app.setErrorHandler((error: unknown, request, reply) => {

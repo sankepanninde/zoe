@@ -1,6 +1,28 @@
 import { prisma } from '../../lib/prisma.js';
 import { AuthError } from '../auth/auth.service.js';
-import { getMyServicesQuerySchema } from './assignments.schemas.js';
+import { sendReplacementRequestEmail } from '../../lib/email.js';
+
+function todayKeyInTimeZone(timeZone = 'America/Bogota'): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+function formatDateShortEs(date: Date): string {
+  return new Intl.DateTimeFormat('es-CO', {
+    weekday: 'short',
+    day: 'numeric',
+    month: 'short',
+    timeZone: 'UTC',
+  }).format(date);
+}
 
 // ===========================================
 // GET /me/services
@@ -9,7 +31,6 @@ export async function getMyServices(userId: string, query: { desde: string; hast
   const start = new Date(`${query.desde}T00:00:00.000Z`);
   const end = new Date(`${query.hasta}T23:59:59.999Z`);
 
-  // Buscar asignaciones del usuario, sin borrar, en el rango de fechas
   const assignments = await prisma.assignment.findMany({
     where: {
       userId,
@@ -32,7 +53,6 @@ export async function getMyServices(userId: string, query: { desde: string; hast
     },
   });
 
-  // Formatear la respuesta exacta que exige el contrato
   return assignments.map((a) => ({
     serviceId: a.serviceId,
     date: a.service.date.toISOString().slice(0, 10),
@@ -54,25 +74,27 @@ export async function getMyServices(userId: string, query: { desde: string; hast
 export async function confirmAssignment(userId: string, assignmentId: string) {
   const assignment = await prisma.assignment.findFirst({
     where: { id: assignmentId, userId, deletedAt: null },
-    include: { service: true },
+    include: {
+      service: {
+        include: { church: { select: { timezone: true } } },
+      },
+    },
   });
 
   if (!assignment) {
-    // 404 si no existe o no es suyo (Seguridad)
     throw new AuthError('Turno no encontrado', 404);
   }
 
-  // Si el turno ya pasó
-  if (assignment.service.date < new Date()) {
+  const serviceDay = assignment.service.date.toISOString().slice(0, 10);
+  const todayDay = todayKeyInTimeZone(assignment.service.church.timezone);
+  if (serviceDay < todayDay) {
     throw new AuthError('No se puede confirmar un turno que ya pasó', 409);
   }
 
-  // Idempotencia
   if (assignment.status === 'CONFIRMED') {
     return { success: true, message: 'El turno ya estaba confirmado' };
   }
 
-  // Actualizar
   await prisma.assignment.update({
     where: { id: assignmentId },
     data: {
@@ -91,7 +113,13 @@ export async function requestReplacement(userId: string, assignmentId: string, r
   const assignment = await prisma.assignment.findFirst({
     where: { id: assignmentId, userId, deletedAt: null },
     include: {
-      service: true,
+      user: { select: { id: true, name: true } },
+      service: {
+        include: {
+          church: { select: { name: true, timezone: true } },
+          serviceType: { select: { name: true } },
+        },
+      },
       ministry: true,
     },
   });
@@ -100,39 +128,108 @@ export async function requestReplacement(userId: string, assignmentId: string, r
     throw new AuthError('Turno no encontrado', 404);
   }
 
-  if (assignment.service.date < new Date()) {
+  const serviceDay = assignment.service.date.toISOString().slice(0, 10);
+  const todayDay = todayKeyInTimeZone(assignment.service.church.timezone);
+  if (serviceDay < todayDay) {
     throw new AuthError('No se puede pedir reemplazo para un turno que ya pasó', 409);
   }
 
-  // Verificar si ya hay una solicitud abierta (en este ejemplo simple, usaremos el status de Assignment)
-  // En un sistema más complejo, habría una tabla 'ReplacementRequest'
   if (assignment.status === 'REJECTED') {
     throw new AuthError('Ya solicitaste un reemplazo para este turno', 409);
   }
 
-  // Todo dentro de una transacción
+  const cleanReason = reason.trim();
+  const churchId = assignment.service.churchId;
+
+  // Buscar líderes del ministerio correspondiente y admins de la iglesia
+  const recipients = await prisma.user.findMany({
+    where: {
+      churchId,
+      active: true,
+      id: { not: userId },
+      OR: [
+        { role: { in: ['ADMIN', 'DEV'] } },
+        ...(assignment.ministryId
+          ? [{ ministries: { some: { ministryId: assignment.ministryId, isLeader: true } } }]
+          : [{ role: 'LEADER' as const }]),
+      ],
+    },
+    select: { id: true, name: true, email: true },
+  });
+
+  const dateLabel = formatDateShortEs(assignment.service.date);
+  const title = `${assignment.user.name} solicitó reemplazo`.slice(0, 180);
+  const message = `${assignment.position}${assignment.ministry ? ` (${assignment.ministry.name})` : ''} · ${dateLabel} ${assignment.service.startTime} — Motivo: ${cleanReason}`;
+  const link = `/calendar?serviceId=${assignment.serviceId}&date=${serviceDay}`.slice(0, 180);
+
   await prisma.$transaction(async (tx) => {
-    // 1. Marcar como rechazado (solicitó reemplazo)
     await tx.assignment.update({
       where: { id: assignmentId },
-      data: { status: 'REJECTED' },
+      data: {
+        status: 'REJECTED',
+        notes: cleanReason.slice(0, 190),
+      },
     });
 
-    // 2. Registrar en Auditoría
     await tx.auditLog.create({
       data: {
-        churchId: assignment.service.churchId,
+        churchId,
         userId,
         action: 'REPLACEMENT_REQUESTED',
         entity: 'Assignment',
         entityId: assignmentId,
-        metadata: { reason },
+        metadata: {
+          reason: cleanReason,
+          serviceId: assignment.serviceId,
+          ministryId: assignment.ministryId,
+          position: assignment.position,
+        },
       },
     });
 
-    // 3. (Opcional) Crear notificación para el líder
-    // Aquí podrías insertar en una tabla de notificaciones, pero por ahora lo dejamos listo.
+    if (recipients.length > 0) {
+      await tx.notification.createMany({
+        data: recipients.map((r) => ({
+          churchId,
+          userId: r.id,
+          type: 'REPLACEMENT_REQUESTED',
+          title,
+          message,
+          link,
+          metadata: {
+            serviceId: assignment.serviceId,
+            assignmentId,
+            ministryId: assignment.ministryId,
+            requesterId: userId,
+            requesterName: assignment.user.name,
+            position: assignment.position,
+            reason: cleanReason,
+            date: serviceDay,
+            startTime: assignment.service.startTime,
+          },
+        })),
+      });
+    }
   });
+
+  // Correo opcional en segundo plano (si Brevo está configurado)
+  for (const leader of recipients) {
+    sendReplacementRequestEmail({
+      to: leader.email,
+      leaderName: leader.name,
+      requesterName: assignment.user.name,
+      churchName: assignment.service.church.name,
+      ministryName: assignment.ministry?.name ?? 'Equipo',
+      serviceTitle: assignment.service.title || assignment.service.serviceType.name,
+      serviceDate: assignment.service.date,
+      startTime: assignment.service.startTime,
+      position: assignment.position,
+      reason: cleanReason,
+      serviceId: assignment.serviceId,
+    }).catch((err) => {
+      console.error('[replacement] Error enviando correo al líder:', err);
+    });
+  }
 
   return { success: true, message: 'Solicitud de reemplazo enviada al líder' };
 }

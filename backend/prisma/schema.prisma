@@ -37,6 +37,7 @@ model Church {
   auditLogs      AuditLog[]
   ministries     Ministry[]
   positionRequirements PositionRequirement[]
+  notifications        Notification[]
 
   @@index([slug])
   @@index([active])
@@ -83,6 +84,7 @@ model User {
   auditLogs      AuditLog[]
   ministries     UserMinistry[]
   calendarToken CalendarToken?
+  notifications  Notification[]
 
   @@unique([churchId, email])
   @@index([churchId])
@@ -403,4 +405,27 @@ model CalendarToken {
   updatedAt DateTime @updatedAt
 
   @@index([userId])
+}
+// ===========================================
+// NOTIFICACIONES IN-APP
+// ===========================================
+model Notification {
+  id        String    @id @default(cuid())
+  churchId  String
+  church    Church    @relation(fields: [churchId], references: [id], onDelete: Cascade)
+
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  type      String
+  title     String
+  message   String    @db.Text
+  link      String?
+  metadata  Json?
+  readAt    DateTime?
+
+  createdAt DateTime  @default(now())
+
+  @@index([userId, readAt, createdAt])
+  @@index([churchId, createdAt])
 }

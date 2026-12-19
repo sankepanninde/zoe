@@ -74,3 +74,42 @@
   .inicio .grid2 { grid-template-columns: 1fr; }
   .inicio .stats { grid-template-columns: 1fr; }
 }
+/* Campanita de notificaciones real */
+.inicio .campana-wrap { position: relative; }
+.inicio .campana {
+  position: relative; width: 40px; height: 40px; border-radius: 99px;
+  border: 1px solid var(--line-strong); background: var(--elevated); color: var(--fg);
+  display: grid; place-items: center; cursor: pointer;
+}
+.inicio .campana:hover { border-color: var(--mist); }
+.inicio .campana b {
+  position: absolute; top: -4px; right: -4px; min-width: 18px; height: 18px; padding: 0 5px;
+  border-radius: 99px; background: var(--warm); color: #0b0b0b;
+  font-size: 10px; font-weight: 700; display: grid; place-items: center;
+}
+.inicio .bandeja-menu {
+  position: absolute; right: 0; top: 48px; width: 320px; z-index: 30;
+  background: var(--card); border: 1px solid var(--line); border-radius: 16px;
+  padding: 10px; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.7); display: grid; gap: 4px;
+}
+.inicio .bm-head { font-size: 11px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); padding: 4px 8px 6px; }
+.inicio .bm-empty { margin: 0; padding: 12px 8px; font-size: 13px; color: var(--muted); }
+.inicio .bm-row {
+  display: flex; justify-content: space-between; align-items: flex-start; gap: 10px;
+  width: 100%; padding: 9px 8px; border: 0; background: none; color: var(--fg);
+  font: inherit; text-align: left; border-radius: 10px; cursor: pointer;
+}
+.inicio .bm-row:hover { background: #222222; }
+.inicio .bm-row.leido { opacity: 0.6; }
+.inicio .bm-txt { display: grid; gap: 2px; min-width: 0; }
+.inicio .bm-txt strong { font-size: 13px; font-weight: 600; }
+.inicio .bm-txt small { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.inicio .bm-dot { flex-shrink: 0; width: 8px; height: 8px; border-radius: 99px; background: var(--warm); margin-top: 5px; }
+.inicio .bm-foot { display: flex; justify-content: space-between; align-items: center; gap: 8px; border-top: 1px solid var(--line); margin-top: 4px; padding: 8px 8px 2px; }
+.inicio .bm-link { font-size: 12px; font-weight: 600; color: var(--fg); text-decoration: none; }
+.inicio .bm-todo { border: 0; background: none; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; padding: 0; }
+.inicio .bm-todo:hover { color: var(--fg); }
+
+@media (max-width: 820px) {
+  .inicio .bandeja-menu { position: fixed; left: 16px; right: 16px; top: 72px; width: auto; z-index: 50; }
+}

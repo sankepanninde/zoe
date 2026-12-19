@@ -1,11 +1,18 @@
-import { useMemo } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Bell } from "lucide-react";
 import { toast } from "sonner";
 import { listServices } from "@/lib/services.api";
 import { listUsers } from "@/lib/users.api";
 import { listMinistries } from "@/lib/ministries.api";
 import { listMyServices, confirmAssignment } from "@/lib/my-schedule.api";
+import {
+  listNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
+  type AppNotification,
+} from "@/lib/notifications.api";
 import { formatFechaLarga, bogotaNow, nextShift, summarizeByMonth } from "@/lib/my-schedule";
 import { getApiError } from "@/lib/api";
 import type { Service } from "@/types";
@@ -448,6 +455,101 @@ function VistaCoordinacion({ rol }: { rol: "le" | "ad" | "dev" }) {
   );
 }
 
+function CampanaNotificaciones() {
+  const [abierta, setAbierta] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+
+  const { data } = useQuery({
+    queryKey: ["notifications"],
+    queryFn: listNotifications,
+    refetchInterval: 30_000,
+  });
+
+  const markOne = useMutation({
+    mutationFn: (id: string) => markNotificationRead(id),
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["notifications"] }),
+  });
+
+  const markAll = useMutation({
+    mutationFn: markAllNotificationsRead,
+    onSuccess: () => void qc.invalidateQueries({ queryKey: ["notifications"] }),
+  });
+
+  useEffect(() => {
+    if (!abierta) return;
+    const cerrar = (e: MouseEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setAbierta(false);
+    };
+    document.addEventListener("click", cerrar);
+    return () => document.removeEventListener("click", cerrar);
+  }, [abierta]);
+
+  const items = data?.notifications ?? [];
+  const unread = data?.unreadCount ?? 0;
+
+  const abrir = (n: AppNotification) => {
+    if (!n.readAt) markOne.mutate(n.id);
+    setAbierta(false);
+    if (n.link) navigate(n.link);
+  };
+
+  return (
+    <div className="campana-wrap" ref={ref}>
+      <button
+        type="button"
+        className="campana"
+        aria-haspopup="true"
+        aria-expanded={abierta}
+        aria-label="Notificaciones"
+        onClick={() => setAbierta((v) => !v)}
+      >
+        <Bell size={18} strokeWidth={1.75} aria-hidden="true" />
+        {unread > 0 && <b>{unread > 9 ? "9+" : unread}</b>}
+      </button>
+
+      {abierta && (
+        <div className="bandeja-menu">
+          <div className="bm-head">Notificaciones</div>
+          {items.length === 0 ? (
+            <p className="bm-empty">No tienes notificaciones.</p>
+          ) : (
+            items.slice(0, 6).map((n) => (
+              <button
+                key={n.id}
+                type="button"
+                className={`bm-row ${n.readAt ? "leido" : ""}`}
+                onClick={() => abrir(n)}
+              >
+                <span className="bm-txt">
+                  <strong>{n.title}</strong>
+                  <small>{n.message}</small>
+                </span>
+                {!n.readAt && <span className="bm-dot" aria-hidden="true" />}
+              </button>
+            ))
+          )}
+          <div className="bm-foot">
+            <Link to="/inbox" className="bm-link" onClick={() => setAbierta(false)}>
+              Ver todas
+            </Link>
+            {unread > 0 && (
+              <button
+                type="button"
+                className="bm-todo"
+                onClick={() => markAll.mutate()}
+              >
+                Marcar leídas
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function Inicio({ rol, nombre }: Props) {
   const { today, startYear, endYear } = useMemo(getDateWindow, []);
 
@@ -482,6 +584,7 @@ export function Inicio({ rol, nombre }: Props) {
           <Link to="/my-schedule" className="btn">
             Mi horario
           </Link>
+          <CampanaNotificaciones />
         </div>
       </header>
 

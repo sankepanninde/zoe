@@ -288,4 +288,46 @@ export async function sendPasswordResetEmail(
   });
 }
 
+export async function sendReplacementRequestEmail(params: {
+  to: string;
+  leaderName: string;
+  requesterName: string;
+  churchName: string;
+  ministryName: string;
+  serviceTitle: string;
+  serviceDate: Date;
+  startTime: string;
+  position: string;
+  reason: string;
+  serviceId: string;
+}): Promise<void> {
+  const dateFormatted = new Intl.DateTimeFormat('es-CO', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    timeZone: 'UTC',
+  }).format(params.serviceDate);
+
+  const calendarUrl = `${env.FRONTEND_URL}/calendar?serviceId=${encodeURIComponent(params.serviceId)}`;
+  const html = `
+  <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;max-width:560px;margin:0 auto;padding:24px;background:#ffffff;border:1px solid #e2e8f0;border-radius:16px;">
+    <h2 style="margin:0 0 8px;color:#0f172a;">Solicitud de reemplazo</h2>
+    <p style="margin:0 0 16px;color:#475569;">Hola ${params.leaderName.split(' ')[0]}, <strong>${params.requesterName}</strong> solicitó un reemplazo para su turno en <strong>${params.ministryName}</strong>.</p>
+    <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:12px;padding:16px;margin-bottom:16px;">
+      <div><strong>Culto:</strong> ${params.serviceTitle}</div>
+      <div><strong>Fecha:</strong> ${dateFormatted} · ${params.startTime}</div>
+      <div><strong>Puesto:</strong> ${params.position}</div>
+      <div><strong>Motivo:</strong> ${params.reason}</div>
+    </div>
+    <a href="${calendarUrl}" style="display:inline-block;background:#0f172a;color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:10px;font-weight:600;">Ir a cubrir turno →</a>
+  </div>`.trim();
+
+  await sendEmail({
+    to: params.to,
+    toName: params.leaderName,
+    subject: `⚠️ Reemplazo solicitado: ${params.requesterName} (${params.position})`,
+    html,
+  });
+}
+
 export { sendEmail };

@@ -152,14 +152,14 @@ function AppRoutes() {
           element={
             <ProtectedRoute>
               <Settings />
-              <Route
-                path="/inbox"
-                element={
-                  <ProtectedRoute>
-                    <Inbox />
-                  </ProtectedRoute>
-                }
-              />  
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/inbox"
+          element={
+            <ProtectedRoute>
+              <Inbox />
             </ProtectedRoute>
           }
         />
