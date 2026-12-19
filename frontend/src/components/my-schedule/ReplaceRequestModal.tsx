@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type FormEvent } from 'react';
-import { useMutation } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 import { requestReplacement } from '@/lib/my-schedule.api';
 import { getApiError } from '@/lib/api';
@@ -21,6 +21,7 @@ interface Props {
 
 export function ReplaceRequestModal({ service, onClose }: Props) {
   const titleId = useId();
+  const queryClient = useQueryClient();
   const [motivo, setMotivo] = useState(MOTIVOS[0]);
   const [detalle, setDetalle] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -29,6 +30,9 @@ export function ReplaceRequestModal({ service, onClose }: Props) {
     mutationFn: (reason: string) => requestReplacement(service.assignment.id, reason),
     onSuccess: () => {
       toast.success('Solicitud enviada al líder de tu ministerio');
+      void queryClient.invalidateQueries({ queryKey: ['my-services'] });
+      void queryClient.invalidateQueries({ queryKey: ['services'] });
+      void queryClient.invalidateQueries({ queryKey: ['notifications'] });
       onClose();
     },
     onError: (err) => toast.error(getApiError(err)),

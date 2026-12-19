@@ -16,6 +16,7 @@ import { ColdStartBanner } from '@/components/layout/ColdStartBanner';
 import { MustChangePasswordModal } from '@/components/auth/MustChangePasswordModal';
 import { ForgotPassword } from '@/pages/ForgotPassword';
 import { ResetPassword } from '@/pages/ResetPassword';
+import { Inbox } from '@/pages/Inbox';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -151,6 +152,14 @@ function AppRoutes() {
           element={
             <ProtectedRoute>
               <Settings />
+              <Route
+                path="/inbox"
+                element={
+                  <ProtectedRoute>
+                    <Inbox />
+                  </ProtectedRoute>
+                }
+              />  
             </ProtectedRoute>
           }
         />
