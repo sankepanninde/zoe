@@ -348,7 +348,7 @@ function VistaCoordinacion({ rol }: { rol: "le" | "ad" | "dev" }) {
         </div>
       </div>
 
-      {rejectedSlots.length > 0 && (
+      {rol === "le" && rejectedSlots.length > 0 && (
         <div className="card accion">
           <div>
             <strong>

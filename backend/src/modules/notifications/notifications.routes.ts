@@ -8,4 +8,5 @@ export async function notificationsRoutes(app: FastifyInstance) {
   app.get('/', controller.listHandler);
   app.patch('/:id/read', controller.markReadHandler);
   app.post('/read-all', controller.markAllReadHandler);
+  app.delete('/read', controller.clearReadHandler);
 }

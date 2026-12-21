@@ -25,3 +25,10 @@ export async function markAllReadHandler(request: FastifyRequest, reply: Fastify
   const data = await service.markAllNotificationsRead(user.churchId, user.id);
   return reply.send(data);
 }
+
+export async function clearReadHandler(request: FastifyRequest, reply: FastifyReply) {
+  const user = requireUser(request, reply);
+  if (!user) return;
+  const data = await service.clearReadNotifications(user.churchId, user.id);
+  return reply.send(data);
+}

@@ -5,6 +5,7 @@ import {
   listNotifications,
   markAllNotificationsRead,
   markNotificationRead,
+  clearReadNotifications,
   type AppNotification,
 } from '@/lib/notifications.api';
 import { getApiError } from '@/lib/api';
@@ -45,6 +46,19 @@ export function Inbox() {
     onError: (err) => toast.error(getApiError(err)),
   });
 
+  const clearRead = useMutation({
+    mutationFn: clearReadNotifications,
+    onSuccess: (res) => {
+      toast.success(
+        res.deleted > 0
+          ? `Se limpiaron ${res.deleted} notificación(es) leída(s)`
+          : 'No había notificaciones leídas por limpiar'
+      );
+      void qc.invalidateQueries({ queryKey: ['notifications'] });
+    },
+    onError: (err) => toast.error(getApiError(err)),
+  });
+
   const abrirNotificacion = (n: AppNotification) => {
     if (!n.readAt) markOne.mutate(n.id);
     if (n.link) navigate(n.link);
@@ -52,6 +66,7 @@ export function Inbox() {
 
   const items = data?.notifications ?? [];
   const unread = data?.unreadCount ?? 0;
+  const hasRead = items.some((n) => Boolean(n.readAt));
 
   return (
     <div className="inicio">
@@ -60,16 +75,28 @@ export function Inbox() {
           <small className="eyebrow">Comunicación</small>
           <h1>Bandeja</h1>
         </div>
-        {unread > 0 && (
+        {(unread > 0 || hasRead) && (
           <div className="top-actions">
-            <button
-              type="button"
-              className="btn ghost"
-              disabled={markAll.isPending}
-              onClick={() => markAll.mutate()}
-            >
-              {markAll.isPending ? 'Marcando…' : `Marcar todo como leído (${unread})`}
-            </button>
+            {unread > 0 && (
+              <button
+                type="button"
+                className="btn ghost"
+                disabled={markAll.isPending}
+                onClick={() => markAll.mutate()}
+              >
+                {markAll.isPending ? 'Marcando…' : `Marcar todo como leído (${unread})`}
+              </button>
+            )}
+            {hasRead && (
+              <button
+                type="button"
+                className="btn ghost"
+                disabled={clearRead.isPending}
+                onClick={() => clearRead.mutate()}
+              >
+                {clearRead.isPending ? 'Limpiando…' : 'Limpiar leídas'}
+              </button>
+            )}
           </div>
         )}
       </header>

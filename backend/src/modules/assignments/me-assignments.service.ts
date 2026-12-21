@@ -1,6 +1,7 @@
 import { prisma } from '../../lib/prisma.js';
 import { AuthError } from '../auth/auth.service.js';
 import { sendReplacementRequestEmail } from '../../lib/email.js';
+import { pruneOldNotifications } from '../notifications/notifications.service.js';
 
 function todayKeyInTimeZone(timeZone = 'America/Bogota'): string {
   try {
@@ -142,20 +143,62 @@ export async function requestReplacement(userId: string, assignmentId: string, r
   const churchId = assignment.service.churchId;
 
   // Buscar líderes del ministerio correspondiente y admins de la iglesia
-  const recipients = await prisma.user.findMany({
-    where: {
-      churchId,
-      active: true,
-      id: { not: userId },
-      OR: [
-        { role: { in: ['ADMIN', 'DEV'] } },
-        ...(assignment.ministryId
-          ? [{ ministries: { some: { ministryId: assignment.ministryId, isLeader: true } } }]
-          : [{ role: 'LEADER' as const }]),
-      ],
-    },
-    select: { id: true, name: true, email: true },
-  });
+  // Prioridad para reemplazos: SOLO LÍDERES (no ADMIN, salvo que no exista ningún líder)
+  let recipients: Array<{ id: string; name: string; email: string }> = [];
+
+  if (assignment.ministryId) {
+    // 1. Líderes marcados explícitamente en ese ministerio (isLeader: true)
+    recipients = await prisma.user.findMany({
+      where: {
+        churchId,
+        active: true,
+        id: { not: userId },
+        role: { not: 'ADMIN' },
+        ministries: { some: { ministryId: assignment.ministryId, isLeader: true } },
+      },
+      select: { id: true, name: true, email: true },
+    });
+
+    // 2. Si nadie tiene el check "Es líder", buscar rol LEADER dentro de ese ministerio
+    if (recipients.length === 0) {
+      recipients = await prisma.user.findMany({
+        where: {
+          churchId,
+          active: true,
+          id: { not: userId },
+          role: 'LEADER',
+          ministries: { some: { ministryId: assignment.ministryId } },
+        },
+        select: { id: true, name: true, email: true },
+      });
+    }
+  }
+
+  // 3. Respaldo: cualquier usuario con rol LEADER en la iglesia
+  if (recipients.length === 0) {
+    recipients = await prisma.user.findMany({
+      where: {
+        churchId,
+        active: true,
+        id: { not: userId },
+        role: 'LEADER',
+      },
+      select: { id: true, name: true, email: true },
+    });
+  }
+
+  // 4. Último respaldo solo si la iglesia NO tiene ningún LEADER creado
+  if (recipients.length === 0) {
+    recipients = await prisma.user.findMany({
+      where: {
+        churchId,
+        active: true,
+        id: { not: userId },
+        role: { in: ['ADMIN', 'DEV'] },
+      },
+      select: { id: true, name: true, email: true },
+    });
+  }
 
   const dateLabel = formatDateShortEs(assignment.service.date);
   const title = `${assignment.user.name} solicitó reemplazo`.slice(0, 180);
@@ -170,6 +213,7 @@ export async function requestReplacement(userId: string, assignmentId: string, r
         notes: cleanReason.slice(0, 190),
       },
     });
+    pruneOldNotifications(churchId).catch(() => {});
 
     await tx.auditLog.create({
       data: {
@@ -210,7 +254,10 @@ export async function requestReplacement(userId: string, assignmentId: string, r
         })),
       });
     }
-  });
+  }); // <-- aquí cierra prisma.$transaction
+
+  // Limpia notificaciones viejas en segundo plano después de guardar
+  pruneOldNotifications(churchId).catch(() => {});
 
   // Correo opcional en segundo plano (si Brevo está configurado)
   for (const leader of recipients) {
