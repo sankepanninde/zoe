@@ -11,6 +11,12 @@ export async function listMinistries(): Promise<Ministry[]> {
   return data.ministries;
 }
 
+export async function listAllMinistries(includeInactive = false): Promise<Ministry[]> {
+  const params = includeInactive ? { active: 'false' } : undefined;
+  const { data } = await api.get<{ ministries: Ministry[] }>('/ministries', { params });
+  return data.ministries;
+}
+
 export async function listMyMinistries(): Promise<MinistryWithMyRole[]> {
   const { data } = await api.get<{ ministries: MinistryWithMyRole[] }>(
     '/ministries/mine'

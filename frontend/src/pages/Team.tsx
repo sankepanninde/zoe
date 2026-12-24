@@ -19,6 +19,7 @@ import { getApiError } from '@/lib/api';
 import { cn } from '@/lib/utils';
 import type { User, UserRole } from '@/types';
 import { Avatar } from '@/components/ui/Avatar';
+import { useAuth } from '@/stores/auth.store';
 import './Team.css';
 
 // ===========================================
@@ -45,6 +46,9 @@ const roleBadgeClass: Record<UserRole, string> = {
 
 export function Team() {
   const queryClient = useQueryClient();
+  const { user: currentUser } = useAuth();
+  const isReadOnly = currentUser?.role === 'SIERVO';
+
   const [modalOpen, setModalOpen] = useState(false);
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
   const [search, setSearch] = useState('');
@@ -63,6 +67,12 @@ export function Team() {
     queryFn: listMinistries,
   });
 
+  const visibleMinistries = useMemo(() => {
+    if (!isReadOnly) return ministries;
+    const myIds = new Set((currentUser?.ministries ?? []).map((m) => m.ministry.id));
+    return ministries.filter((m) => myIds.has(m.id));
+  }, [isReadOnly, ministries, currentUser?.ministries]);
+
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deleteUser(id),
     onSuccess: () => {
@@ -72,9 +82,9 @@ export function Team() {
     onError: (err) => toast.error(getApiError(err)),
   });
 
-  // Filtros
+  // Filtros (para Siervo ordena líderes primero y luego alfabético)
   const filtered = useMemo(() => {
-    return users.filter((u) => {
+    const list = users.filter((u) => {
       const matchesSearch =
         u.name.toLowerCase().includes(search.toLowerCase()) ||
         u.email.toLowerCase().includes(search.toLowerCase());
@@ -87,7 +97,20 @@ export function Team() {
 
       return matchesSearch && matchesRole && matchesMinistry;
     });
-  }, [users, search, filterRole, filterMinistry]);
+
+    if (isReadOnly) {
+      return [...list].sort((a, b) => {
+        const aIsLeader =
+          a.role === 'LEADER' || (a.ministries ?? []).some((m) => m.isLeader) ? 0 : 1;
+        const bIsLeader =
+          b.role === 'LEADER' || (b.ministries ?? []).some((m) => m.isLeader) ? 0 : 1;
+        if (aIsLeader !== bIsLeader) return aIsLeader - bIsLeader;
+        return a.name.localeCompare(b.name, 'es');
+      });
+    }
+
+    return list;
+  }, [users, search, filterRole, filterMinistry, isReadOnly]);
 
   // Handlers
   const handleDelete = (user: User) => {
@@ -119,14 +142,21 @@ export function Team() {
   };
 
   return (
-    <AppLayout title="Equipo" subtitle="Personas que sirven en tu iglesia">
+    <AppLayout
+      title="Equipo"
+      subtitle={
+        isReadOnly
+          ? 'Líderes y compañeros de tus ministerios'
+          : 'Personas que sirven en tu iglesia'
+      }
+    >
       <div className="team-page">
         {/* Stats */}
         <div className="team-stats">
-          <StatCard label="Total" value={stats.total} tone="primary" />
+          <StatCard label={isReadOnly ? 'Compañeros' : 'Total'} value={stats.total} tone="primary" />
           <StatCard label="Activos" value={stats.active} tone="success" />
           <StatCard label="Líderes" value={stats.leaders} tone="warning" />
-          <StatCard label="Admins" value={stats.admins} tone="purple" />
+          {!isReadOnly && <StatCard label="Admins" value={stats.admins} tone="purple" />}
         </div>
 
         {/* Toolbar */}
@@ -149,7 +179,7 @@ export function Team() {
               className="k-select"
             >
               <option value="">Todos los ministerios</option>
-              {ministries.map((m) => (
+              {visibleMinistries.map((m) => (
                 <option key={m.id} value={m.id}>
                   {m.name}
                 </option>
@@ -162,25 +192,29 @@ export function Team() {
               className="k-select"
             >
               <option value="">Todos los roles</option>
-              <option value="ADMIN">Administradores</option>
+              {!isReadOnly && <option value="ADMIN">Administradores</option>}
               <option value="LEADER">Líderes</option>
               <option value="SIERVO">Siervos</option>
             </select>
 
-            <label className="team-check">
-              <input
-                type="checkbox"
-                checked={showInactive}
-                onChange={(e) => setShowInactive(e.target.checked)}
-              />
-              Mostrar inactivos
-            </label>
+            {!isReadOnly && (
+              <label className="team-check">
+                <input
+                  type="checkbox"
+                  checked={showInactive}
+                  onChange={(e) => setShowInactive(e.target.checked)}
+                />
+                Mostrar inactivos
+              </label>
+            )}
           </div>
 
-          <button onClick={handleOpenCreate} className="k-btn k-btn--auto">
-            <Plus className="h-4 w-4" />
-            Nuevo usuario
-          </button>
+          {!isReadOnly && (
+            <button onClick={handleOpenCreate} className="k-btn k-btn--auto">
+              <Plus className="h-4 w-4" />
+              Nuevo usuario
+            </button>
+          )}
         </div>
 
         {/* Lista */}
@@ -196,14 +230,18 @@ export function Team() {
             <h3 className="team-empty__title">
               {search || filterRole || filterMinistry
                 ? 'No hay resultados'
-                : 'Sin usuarios todavía'}
+                : isReadOnly
+                  ? 'Aún no perteneces a un ministerio'
+                  : 'Sin usuarios todavía'}
             </h3>
             <p className="team-empty__desc">
               {search || filterRole || filterMinistry
                 ? 'Prueba con otra búsqueda o filtro.'
-                : 'Agrega a las personas que sirven en tu iglesia.'}
+                : isReadOnly
+                  ? 'Cuando te asignen a un ministerio verás aquí a tus líderes y compañeros.'
+                  : 'Agrega a las personas que sirven en tu iglesia.'}
             </p>
-            {!search && !filterRole && !filterMinistry && (
+            {!isReadOnly && !search && !filterRole && !filterMinistry && (
               <button onClick={handleOpenCreate} className="k-btn k-btn--auto">
                 <Plus className="h-4 w-4" />
                 Agregar el primero
@@ -216,6 +254,7 @@ export function Team() {
               <UserCard
                 key={user.id}
                 user={user}
+                readOnly={isReadOnly}
                 onEdit={() => handleOpenEdit(user)}
                 onDelete={() => handleDelete(user)}
               />
@@ -224,15 +263,17 @@ export function Team() {
         )}
       </div>
 
-      <UserModal
-        open={modalOpen}
-        user={selectedUser}
-        onClose={() => {
-          setModalOpen(false);
-          setSelectedUser(null);
-        }}
-        onSuccess={handleSuccess}
-      />
+      {!isReadOnly && (
+        <UserModal
+          open={modalOpen}
+          user={selectedUser}
+          onClose={() => {
+            setModalOpen(false);
+            setSelectedUser(null);
+          }}
+          onSuccess={handleSuccess}
+        />
+      )}
     </AppLayout>
   );
 }
@@ -269,10 +310,12 @@ function StatCard({
 
 function UserCard({
   user,
+  readOnly,
   onEdit,
   onDelete,
 }: {
   user: User;
+  readOnly?: boolean;
   onEdit: () => void;
   onDelete: () => void;
 }) {
@@ -331,17 +374,19 @@ function UserCard({
       )}
 
       {/* Acciones */}
-      <div className="team-card__actions">
-        <button onClick={onEdit} className="team-card__btn">
-          <Edit className="h-3 w-3" />
-          Editar
-        </button>
-        {user.active && (
-          <button onClick={onDelete} className="team-card__btn team-card__btn--danger">
-            <Trash2 className="h-3 w-3" />
+      {!readOnly && (
+        <div className="team-card__actions">
+          <button onClick={onEdit} className="team-card__btn">
+            <Edit className="h-3 w-3" />
+            Editar
           </button>
-        )}
-      </div>
+          {user.active && (
+            <button onClick={onDelete} className="team-card__btn team-card__btn--danger">
+              <Trash2 className="h-3 w-3" />
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 }

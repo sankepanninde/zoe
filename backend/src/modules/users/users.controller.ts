@@ -65,7 +65,7 @@ export async function createHandler(
 
   const input = createUserSchema.parse(request.body);
 
-  // Si es LEADER, solo puede asignar ministerios que lidera
+  // Un LEADER no puede crear administradores ni desarrolladores ni asignar ministerios ajenos
   if (manager.role === 'LEADER') {
     if (input.role === 'ADMIN') {
       return reply.status(403).send({
@@ -114,7 +114,7 @@ export async function updateHandler(
 
   const input = updateUserSchema.parse(request.body);
 
-  // Si es LEADER, validar ministerios solicitados
+  // Un LEADER no puede escalar roles a ADMIN ni asignar ministerios que no lidera
   if (manager.role === 'LEADER') {
     if (input.role === 'ADMIN') {
       return reply.status(403).send({
@@ -134,6 +134,13 @@ export async function updateHandler(
           message: 'No puedes asignar ministerios que no lideras',
         });
       }
+      const user = await service.updateUser(
+        manager.churchId,
+        request.params.id,
+        input,
+        ledMinistries
+      );
+      return reply.send({ user });
     }
   }
 

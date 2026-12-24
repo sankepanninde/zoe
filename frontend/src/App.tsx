@@ -17,6 +17,7 @@ import { MustChangePasswordModal } from '@/components/auth/MustChangePasswordMod
 import { ForgotPassword } from '@/pages/ForgotPassword';
 import { ResetPassword } from '@/pages/ResetPassword';
 import { Inbox } from '@/pages/Inbox';
+import { Ministries } from '@/pages/Ministries';
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -128,6 +129,14 @@ function AppRoutes() {
           element={
             <ProtectedRoute>
               <Team />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/ministries"
+          element={
+            <ProtectedRoute>
+              <Ministries />
             </ProtectedRoute>
           }
         />

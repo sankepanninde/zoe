@@ -31,10 +31,16 @@ function requireAdmin(request: FastifyRequest, reply: FastifyReply) {
   return user;
 }
 
-export async function listHandler(request: FastifyRequest, reply: FastifyReply) {
+export async function listHandler(
+  request: FastifyRequest<{ Querystring: { active?: string } }>,
+  reply: FastifyReply
+) {
   const user = requireUser(request, reply);
   if (!user) return;
-  const ministries = await service.listMinistries(user.churchId, true);
+
+  const isAdmin = user.role === 'ADMIN' || user.role === 'DEV';
+  const onlyActive = !(isAdmin && request.query.active === 'false');
+  const ministries = await service.listMinistries(user.churchId, onlyActive);
   return reply.send({ ministries });
 }
 

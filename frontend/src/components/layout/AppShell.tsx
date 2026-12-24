@@ -33,11 +33,11 @@ const RUTAS = [
   { id: 'disponibilidad', label: 'Disponibilidad', path: '/availability', grupo: 'Mi espacio', icono: CalendarCheck, roles: ['siervo', 'lider', 'pastor', 'dev'] },
   { id: 'mis-turnos', label: 'Mis turnos', path: '/my-schedule', grupo: 'Mi espacio', icono: CalendarDays, roles: ['siervo', 'lider', 'pastor', 'dev'] },
   { id: 'cronograma', label: 'Cronograma', path: '/calendar', grupo: 'Equipo', icono: CalendarRange, roles: ['lider', 'pastor', 'dev'] },
-  { id: 'mi-ministerio', label: 'Mi ministerio', path: '/', grupo: 'Equipo', icono: User, roles: ['lider', 'dev'] },
-  { id: 'ministerios', label: 'Ministerios', path: '/', grupo: 'Equipo', icono: Layers, roles: ['pastor', 'dev'] },
-  { id: 'equipo', label: 'Equipo', path: '/team', grupo: 'Equipo', icono: Users, roles: ['pastor', 'dev'] },
+  { id: 'mi-ministerio', label: 'Mi ministerio', path: '/ministries', grupo: 'Equipo', icono: User, roles: ['lider'] },
+  { id: 'ministerios', label: 'Mis ministerios', path: '/ministries', grupo: 'Equipo', icono: Layers, roles: ['pastor', 'dev'] },
+  { id: 'equipo', label: 'Equipo', path: '/team', grupo: 'Equipo', icono: Users, roles: ['siervo', 'pastor', 'dev'] },
   { id: 'bandeja', label: 'Bandeja', path: '/', grupo: 'Comunicación', icono: Inbox, roles: ['siervo', 'lider', 'pastor', 'dev'] },
-  { id: 'anuncios', label: 'Anuncios', path: '/', grupo: 'Comunicación', icono: Megaphone, roles: ['siervo', 'lider', 'pastor', 'dev'] },
+  { id: 'anuncios', label: 'Anuncios', path: '/inbox', grupo: 'Comunicación', icono: Megaphone, roles: ['siervo', 'lider', 'pastor', 'dev'] },
   { id: 'ajustes', label: 'Ajustes', path: '/settings', grupo: 'Mi espacio', icono: Settings, roles: ['siervo', 'lider', 'pastor', 'dev'] },
   { id: 'salir', label: 'Salir', path: '/login', grupo: 'Mi espacio', icono: LogOut, roles: ['siervo', 'lider', 'pastor', 'dev'] },
 ] as const;
@@ -49,7 +49,7 @@ export function AppShell() {
   const rol = rolDeUsuario(user?.role);
 
   const rutasDelRol = RUTAS.filter((r) => (r.roles as readonly Rol[]).includes(rol));
-  const activo = RUTAS.find((r) => r.path === pathname)?.id ?? 'inicio';
+  const activo = rutasDelRol.find((r) => r.path === pathname)?.id ?? 'inicio';
   const items = rutasDelRol.map(({ id, label, grupo, icono }) => ({ id, label, grupo, icono }));
 
   const nombre = user?.name ?? '';

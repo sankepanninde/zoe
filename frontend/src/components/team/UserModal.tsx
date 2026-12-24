@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -10,6 +10,7 @@ import { createUser, updateUser, changeUserPassword } from '@/lib/users.api';
 import { listMinistries } from '@/lib/ministries.api';
 import { cn } from '@/lib/utils';
 import type { Ministry, User, UserMinistryInput } from '@/types';
+import { useAuth } from '@/stores/auth.store';
 import './user-modal.css';
 
 // ===========================================
@@ -34,6 +35,7 @@ type UserFormData = z.infer<typeof userFormSchema>;
 interface UserModalProps {
   open: boolean;
   user: User | null;
+  defaultMinistryId?: string | null;
   onClose: () => void;
   onSuccess: () => void;
 }
@@ -42,24 +44,50 @@ interface UserModalProps {
 // COMPONENTE
 // ===========================================
 
-export function UserModal({ open, user, onClose, onSuccess }: UserModalProps) {
+export function UserModal({
+  open,
+  user,
+  defaultMinistryId,
+  onClose,
+  onSuccess,
+}: UserModalProps) {
   const isEditing = Boolean(user);
+  const { user: currentUser } = useAuth();
+  const isLeaderUser = currentUser?.role === 'LEADER';
+
+  const ledMinistryIds = useMemo(
+    () =>
+      new Set(
+        (currentUser?.ministries ?? [])
+          .filter((m) => m.isLeader)
+          .map((m) => m.ministry.id)
+      ),
+    [currentUser?.ministries]
+  );
 
   // Estado para ministerios
   const [selectedMinistries, setSelectedMinistries] = useState<
     Record<string, { isLeader: boolean; position: string }>
   >({});
 
-  // Estado para reset de contraseña (solo admin)
+  // Estado para reset de contraseña
   const [showPasswordReset, setShowPasswordReset] = useState(false);
   const [newPassword, setNewPassword] = useState('');
   const [passwordError, setPasswordError] = useState('');
 
   const { data: ministries = [], isLoading: loadingMinistries } = useQuery({
     queryKey: ['ministries'],
-    queryFn: listMinistries,
+    queryFn: () => listMinistries(),
     enabled: open,
   });
+
+  const visibleMinistries = useMemo(
+    () =>
+      isLeaderUser
+        ? ministries.filter((m) => ledMinistryIds.has(m.id))
+        : ministries,
+    [ministries, isLeaderUser, ledMinistryIds]
+  );
 
   const {
     register,
@@ -90,6 +118,7 @@ export function UserModal({ open, user, onClose, onSuccess }: UserModalProps) {
         });
         const map: Record<string, { isLeader: boolean; position: string }> = {};
         (user.ministries ?? []).forEach((um) => {
+          if (isLeaderUser && !ledMinistryIds.has(um.ministry.id)) return;
           map[um.ministry.id] = {
             isLeader: um.isLeader,
             position: um.position ?? '',
@@ -104,14 +133,17 @@ export function UserModal({ open, user, onClose, onSuccess }: UserModalProps) {
           phone: '',
           role: 'SIERVO',
         });
-        setSelectedMinistries({});
+        setSelectedMinistries(
+          defaultMinistryId
+            ? { [defaultMinistryId]: { isLeader: false, position: '' } }
+            : {}
+        );
       }
-      // Reset estados de password
       setShowPasswordReset(false);
       setNewPassword('');
       setPasswordError('');
     }
-  }, [open, user, reset]);
+  }, [open, user, reset, defaultMinistryId, isLeaderUser, ledMinistryIds]);
 
   // ===========================================
   // TOGGLE MINISTERIO
@@ -306,7 +338,7 @@ export function UserModal({ open, user, onClose, onSuccess }: UserModalProps) {
               <select {...register('role')} className="um-input">
                 <option value="SIERVO">Siervo</option>
                 <option value="LEADER">Líder</option>
-                <option value="ADMIN">Administrador</option>
+                {!isLeaderUser && <option value="ADMIN">Administrador</option>}
               </select>
             </div>
 
@@ -328,13 +360,15 @@ export function UserModal({ open, user, onClose, onSuccess }: UserModalProps) {
                 <div style={{ display: 'flex', justifyContent: 'center', padding: '24px 0' }}>
                   <Loader2 className="um-spin h-5 w-5" style={{ color: 'var(--focus)' }} />
                 </div>
-              ) : ministries.length === 0 ? (
+              ) : visibleMinistries.length === 0 ? (
                 <p className="um-empty">
-                  No hay ministerios configurados. Contacta al administrador.
+                  {isLeaderUser
+                    ? 'No tienes ministerios asignados como líder.'
+                    : 'No hay ministerios configurados. Contacta al administrador.'}
                 </p>
               ) : (
                 <div className="um-list">
-                  {ministries.map((m) => {
+                  {visibleMinistries.map((m) => {
                     const selected = !!selectedMinistries[m.id];
                     const data = selectedMinistries[m.id];
                     return (

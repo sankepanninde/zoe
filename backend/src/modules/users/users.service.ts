@@ -82,7 +82,7 @@ export async function listUsers(
   currentRole: string,
   onlyActive = false
 ) {
-  // ADMIN ve toda la iglesia
+  // ADMIN / DEV ven toda la iglesia
   if (currentRole === 'ADMIN' || currentRole === 'DEV') {
     return prisma.user.findMany({
       where: {
@@ -94,24 +94,48 @@ export async function listUsers(
     });
   }
 
-  // LEADER solo ve usuarios de sus ministerios
-  const ledMinistries = await prisma.userMinistry.findMany({
-    where: { userId: currentUserId, isLeader: true },
+  // LEADER ve integrantes de los ministerios que lidera
+  if (currentRole === 'LEADER') {
+    const ledMinistries = await prisma.userMinistry.findMany({
+      where: { userId: currentUserId, isLeader: true },
+      select: { ministryId: true },
+    });
+    const ledIds = ledMinistries.map((m) => m.ministryId);
+
+    return prisma.user.findMany({
+      where: {
+        churchId,
+        ...(onlyActive && { active: true }),
+        OR: [
+          { id: currentUserId },
+          { ministries: { some: { ministryId: { in: ledIds } } } },
+        ],
+      },
+      select: publicUserSelect,
+      orderBy: [{ active: 'desc' }, { name: 'asc' }],
+    });
+  }
+
+  // SIERVO solo ve compañeros activos de los ministerios donde participa
+  const myMinistries = await prisma.userMinistry.findMany({
+    where: { userId: currentUserId },
     select: { ministryId: true },
   });
-  const ledIds = ledMinistries.map((m) => m.ministryId);
+  const myIds = myMinistries.map((m) => m.ministryId);
 
   return prisma.user.findMany({
     where: {
       churchId,
-      ...(onlyActive && { active: true }),
+      active: true,
       OR: [
-        { id: currentUserId }, // siempre verse a sí mismo
-        { ministries: { some: { ministryId: { in: ledIds } } } },
+        { id: currentUserId },
+        ...(myIds.length > 0
+          ? [{ ministries: { some: { ministryId: { in: myIds } } } }]
+          : []),
       ],
     },
     select: publicUserSelect,
-    orderBy: [{ active: 'desc' }, { name: 'asc' }],
+    orderBy: [{ name: 'asc' }],
   });
 }
 
@@ -203,7 +227,8 @@ export async function createUser(churchId: string, input: CreateUserInput) {
 export async function updateUser(
   churchId: string,
   id: string,
-  input: UpdateUserInput
+  input: UpdateUserInput,
+  scopedMinistryIds?: string[]
 ) {
   await getUser(churchId, id);
 
@@ -235,19 +260,41 @@ export async function updateUser(
       },
     });
 
-    // Si vienen ministerios, reemplazar los existentes (delete + create)
+    // Si vienen ministerios, reemplazar solo los permitidos (preservar ministerios ajenos del usuario)
     if (input.ministries) {
-      await tx.userMinistry.deleteMany({ where: { userId: id } });
+      if (scopedMinistryIds) {
+        const allowedSet = new Set(scopedMinistryIds);
+        const scopedEntries = input.ministries.filter((m) =>
+          allowedSet.has(m.ministryId)
+        );
 
-      if (input.ministries.length > 0) {
-        await tx.userMinistry.createMany({
-          data: input.ministries.map((m) => ({
-            userId: id,
-            ministryId: m.ministryId,
-            isLeader: m.isLeader,
-            position: m.position ?? null,
-          })),
+        await tx.userMinistry.deleteMany({
+          where: { userId: id, ministryId: { in: scopedMinistryIds } },
         });
+
+        if (scopedEntries.length > 0) {
+          await tx.userMinistry.createMany({
+            data: scopedEntries.map((m) => ({
+              userId: id,
+              ministryId: m.ministryId,
+              isLeader: m.isLeader,
+              position: m.position ?? null,
+            })),
+          });
+        }
+      } else {
+        await tx.userMinistry.deleteMany({ where: { userId: id } });
+
+        if (input.ministries.length > 0) {
+          await tx.userMinistry.createMany({
+            data: input.ministries.map((m) => ({
+              userId: id,
+              ministryId: m.ministryId,
+              isLeader: m.isLeader,
+              position: m.position ?? null,
+            })),
+          });
+        }
       }
     }
 
