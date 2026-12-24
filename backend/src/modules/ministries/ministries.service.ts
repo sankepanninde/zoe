@@ -155,7 +155,7 @@ export async function canManageMinistry(
   currentRole: string,
   ministryId: string
 ): Promise<boolean> {
-  if (currentRole === 'SUPER_ADMIN' || currentRole === 'ADMIN') return true;
+  if (currentRole === 'ADMIN' || currentRole === 'DEV') return true;
   return isLeaderOf(currentUserId, ministryId);
 }
 

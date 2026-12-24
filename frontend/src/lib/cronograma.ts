@@ -147,7 +147,9 @@ export function computeServiceCoverage(
   const rejectedCount = service.assignments.filter((a) => a.status === 'REJECTED').length;
 
   const isComplete =
-    requiredCount > 0 ? assignedCount >= requiredCount && rejectedCount === 0 : assignedCount > 0;
+    requiredCount > 0
+      ? assignedCount >= requiredCount && rejectedCount === 0
+      : assignedCount > 0 && rejectedCount === 0;
 
   return {
     assignedCount,

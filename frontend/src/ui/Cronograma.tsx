@@ -304,13 +304,20 @@ export function Cronograma() {
     return `Año ${anio}`;
   }, [vista, anio, mes, semana]);
 
+  const ministerioPrincipal = ministerios.data?.[0]?.name;
+  const subtituloCronograma = esAdmin
+    ? 'Cronograma · General'
+    : esLider
+      ? ministerioPrincipal
+        ? `Cronograma · ${ministerioPrincipal}`
+        : 'Cronograma'
+      : 'Mis turnos';
+
   return (
     <div className="cro-wrap">
       <header className="cro-cab">
         <div className="cro-cab__title">
-          <span className="k-label">
-            {esLider ? 'Cronograma · Ministerio de Sonido' : 'Mis turnos · Ministerio de Sonido'}
-          </span>
+          <span className="k-label">{subtituloCronograma}</span>
           <h1>{titulo}</h1>
         </div>
 
@@ -427,6 +434,11 @@ export function Cronograma() {
       {servicios.isError && (
         <p className="k-error" role="alert">
           {getApiError(servicios.error)}
+        </p>
+      )}
+      {esLider && (usuarios.isError || ministerios.isError) && (
+        <p className="k-error" role="alert">
+          {getApiError(usuarios.error ?? ministerios.error)}
         </p>
       )}
       {servicios.isPending && (

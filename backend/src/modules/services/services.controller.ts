@@ -6,7 +6,8 @@ import {
   listServicesQuerySchema,
   autoAssignSchema,
 } from './services.schemas.js';
-import { requireManager, requireUser } from '../../lib/rbac.js';
+import { isAdminRole, requireManager, requireUser } from '../../lib/rbac.js';
+import { getMinistriesUserLeads } from '../ministries/ministries.service.js';
 
 export async function listHandler(
   request: FastifyRequest<{ Querystring: Record<string, string> }>,
@@ -129,12 +130,36 @@ export async function autoAssignHandler(
   if (!user) return;
 
   const input = autoAssignSchema.parse(request.body);
+  let targetMinistryId = input.ministryId;
+
+  if (!isAdminRole(user.role)) {
+    const ledIds = await getMinistriesUserLeads(user.id);
+    if (ledIds.length === 0) {
+      return reply.status(403).send({
+        statusCode: 403,
+        error: 'Forbidden',
+        message: 'No lideras ningún ministerio para auto-asignar',
+      });
+    }
+    if (targetMinistryId) {
+      if (!ledIds.includes(targetMinistryId)) {
+        return reply.status(403).send({
+          statusCode: 403,
+          error: 'Forbidden',
+          message: 'Solo puedes auto-asignar ministerios que lideras',
+        });
+      }
+    } else {
+      targetMinistryId = ledIds[0];
+    }
+  }
+
   const result = await service.autoAssignMonth(
     user.churchId,
     input.year,
     input.month,
     input.dryRun,
-    input.ministryId,
+    targetMinistryId,
     user.id,
     {
       allowAnyMember: input.allowAnyMember,

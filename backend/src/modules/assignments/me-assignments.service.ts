@@ -213,7 +213,6 @@ export async function requestReplacement(userId: string, assignmentId: string, r
         notes: cleanReason.slice(0, 190),
       },
     });
-    pruneOldNotifications(churchId).catch(() => {});
 
     await tx.auditLog.create({
       data: {

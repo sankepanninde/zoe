@@ -1,22 +1,34 @@
 import 'dotenv/config';
 import { execSync } from 'node:child_process';
-import { beforeAll, beforeEach } from 'vitest';
+import { afterAll, beforeAll, beforeEach } from 'vitest';
 
-if (!process.env.DATABASE_URL_TEST) {
-  throw new Error('DATABASE_URL_TEST no está definido en .env');
+const testUrl = process.env.DATABASE_URL_TEST;
+if (!testUrl) {
+  throw new Error('DATABASE_URL_TEST no está definido en backend/.env');
 }
-process.env.DATABASE_URL = process.env.DATABASE_URL_TEST;
+
+const dbName = new URL(testUrl).pathname.replace(/^\//, '');
+if (!/test/i.test(dbName)) {
+  throw new Error(
+    `Abortado por seguridad: DATABASE_URL_TEST apunta a "${dbName}" y no contiene "test".`
+  );
+}
+
+process.env.NODE_ENV = 'test';
+process.env.DATABASE_URL = testUrl;
 
 beforeAll(() => {
-  // Usamos npx para evitar el overhead de pnpm (es más rápido y confiable en tests)
-  execSync('npx prisma migrate deploy', { 
+  execSync('npx prisma db push --skip-generate', {
     stdio: 'inherit',
-    timeout: 50000, // Fuerza a que no se cuelgue más de 50s
+    timeout: 50000,
   });
 });
 
 beforeEach(async () => {
   const { prisma } = await import('../src/lib/prisma.js');
+  await prisma.notification.deleteMany();
+  await prisma.calendarToken.deleteMany();
+  await prisma.positionRequirement.deleteMany();
   await prisma.availabilityBlock.deleteMany();
   await prisma.availabilityService.deleteMany();
   await prisma.availability.deleteMany();
@@ -29,4 +41,9 @@ beforeEach(async () => {
   await prisma.serviceType.deleteMany();
   await prisma.user.deleteMany();
   await prisma.church.deleteMany();
+});
+
+afterAll(async () => {
+  const { prisma } = await import('../src/lib/prisma.js');
+  await prisma.$disconnect();
 });

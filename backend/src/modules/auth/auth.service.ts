@@ -47,17 +47,7 @@ function isUniqueViolation(err: unknown): boolean {
 export async function registerChurchAndAdmin(
   input: RegisterInput,
   ctx: SessionContext = {}
-): Promise<{
-  user: {
-    id: string;
-    email: string;
-    name: string;
-    role: Role;
-    churchId: string;
-    mustChangePassword: boolean;
-  };
-  tokens: AuthTokens;
-}> {
+) {
   // Un correo = una cuenta en toda la plataforma
   const existingUser = await prisma.user.findFirst({
     where: { email: input.email },
@@ -128,20 +118,10 @@ export async function registerChurchAndAdmin(
 
   // Creamos una nueva familia de tokens
   const familyId = crypto.randomUUID();
-
   const tokens = await createSession(result.user.id, result.user.role, familyId, ctx);
+  const fullUser = await getCurrentUser(result.user.id);
 
-  return {
-    user: {
-      id: result.user.id,
-      email: result.user.email,
-      name: result.user.name,
-      role: result.user.role,
-      churchId: result.church.id,
-      mustChangePassword: false,
-    },
-    tokens,
-  };
+  return { user: fullUser, tokens };
 }
 
 // ===========================================
@@ -150,17 +130,7 @@ export async function registerChurchAndAdmin(
 export async function login(
   input: LoginInput,
   ctx: SessionContext = {}
-): Promise<{
-  user: {
-    id: string;
-    email: string;
-    name: string;
-    role: Role;
-    churchId: string;
-    mustChangePassword: boolean;
-  };
-  tokens: AuthTokens;
-}> {
+) {
   const user = await prisma.user.findFirst({
     where: { email: input.email },
   });
@@ -183,18 +153,9 @@ export async function login(
   // Creamos una nueva familia de tokens
   const familyId = crypto.randomUUID();
   const tokens = await createSession(user.id, user.role, familyId, ctx);
+  const fullUser = await getCurrentUser(user.id);
 
-  return {
-    user: {
-      id: user.id,
-      email: user.email,
-      name: user.name,
-      role: user.role,
-      churchId: user.churchId,
-      mustChangePassword: user.mustChangePassword,
-    },
-    tokens,
-  };
+  return { user: fullUser, tokens };
 }
 
 // ===========================================
@@ -204,7 +165,7 @@ async function createSession(
   userId: string,
   role: Role,
   familyId: string,
-  ctx: SessionContext
+  _ctx: SessionContext
 ): Promise<AuthTokens> {
   // Access token: solo sub y role (sin email)
   const accessToken = signAccessToken({
@@ -304,6 +265,8 @@ export async function getCurrentUser(userId: string) {
       churchId: true,
       phone: true,
       position: true,
+      avatarUrl: true,
+      active: true,
       mustChangePassword: true,
       createdAt: true,
       church: {
@@ -311,8 +274,19 @@ export async function getCurrentUser(userId: string) {
           id: true,
           name: true,
           slug: true,
+          timezone: true,
           plan: true,
           trialEndsAt: true,
+        },
+      },
+      ministries: {
+        select: {
+          id: true,
+          isLeader: true,
+          position: true,
+          ministry: {
+            select: { id: true, name: true, color: true, icon: true },
+          },
         },
       },
     },

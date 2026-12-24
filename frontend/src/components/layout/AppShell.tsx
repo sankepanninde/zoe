@@ -36,7 +36,7 @@ const RUTAS = [
   { id: 'mi-ministerio', label: 'Mi ministerio', path: '/ministries', grupo: 'Equipo', icono: User, roles: ['lider'] },
   { id: 'ministerios', label: 'Mis ministerios', path: '/ministries', grupo: 'Equipo', icono: Layers, roles: ['pastor', 'dev'] },
   { id: 'equipo', label: 'Equipo', path: '/team', grupo: 'Equipo', icono: Users, roles: ['siervo', 'pastor', 'dev'] },
-  { id: 'bandeja', label: 'Bandeja', path: '/', grupo: 'Comunicación', icono: Inbox, roles: ['siervo', 'lider', 'pastor', 'dev'] },
+  { id: 'bandeja', label: 'Bandeja', path: '/inbox', grupo: 'Comunicación', icono: Inbox, roles: ['siervo', 'lider', 'pastor', 'dev'] },
   { id: 'anuncios', label: 'Anuncios', path: '/inbox', grupo: 'Comunicación', icono: Megaphone, roles: ['siervo', 'lider', 'pastor', 'dev'] },
   { id: 'ajustes', label: 'Ajustes', path: '/settings', grupo: 'Mi espacio', icono: Settings, roles: ['siervo', 'lider', 'pastor', 'dev'] },
   { id: 'salir', label: 'Salir', path: '/login', grupo: 'Mi espacio', icono: LogOut, roles: ['siervo', 'lider', 'pastor', 'dev'] },

@@ -424,6 +424,13 @@ export function ServiceDetailPanel(props: {
                 );
               })}
             </select>
+            {opciones.length === 0 && (
+              <small className="k-muted">
+                {!esAdmin && ministerios.length === 0
+                  ? 'No tienes un ministerio asignado como líder.'
+                  : 'No hay siervos disponibles sin asignar en este ministerio.'}
+              </small>
+            )}
           </label>
 
           {userId && availabilityMap.get(userId) && !availabilityMap.get(userId)?.available && (

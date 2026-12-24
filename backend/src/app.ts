@@ -50,7 +50,7 @@ export async function buildApp() {
   });
   await app.register(cookie, { secret: env.COOKIE_SECRET, hook: 'onRequest' });
   await app.register(rateLimit, {
-    max: 100,
+    max: env.NODE_ENV === 'production' ? 300 : 1000,
     timeWindow: '1 minute',
     errorResponseBuilder: () => ({
       statusCode: 429,
